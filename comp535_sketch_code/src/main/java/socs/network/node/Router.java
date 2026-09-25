@@ -15,10 +15,19 @@ public class Router {
   //assuming that all routers are with 4 ports
   Link[] ports = new Link[4];
 
-  // // need to allow startup banner to print them: rd.processIPAddress or rd.processPortNumber
+  // allow startup banner to print them: rd.processIPAddress and rd.processPortNumber
   public Router(Configuration config) {
     rd.simulatedIPAddress = config.getString("socs.network.router.ip");
+    rd.processIPAddress = config.getString("socs.network.router.processIP");
+    rd.processPortNumber = config.getShort("socs.network.router.processPort");
     lsd = new LinkStateDatabase(rd);
+    // printing them out
+    System.out.println("========================================");
+    System.out.println("Process IP        : " + rd.processIPAddress);
+    System.out.println("Process Port      : " + rd.processPortNumber);
+    System.out.println("Simulated IP      : " + rd.simulatedIPAddress);
+    System.out.println("========================================");
+
   }
 
   /**
