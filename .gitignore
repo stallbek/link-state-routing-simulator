@@ -1,0 +1,10 @@
+# Compiled Java class files
+*.class
+
+# Packaged archives
+*.jar
+
+# Build output directories
+bin/
+out/
+target/
