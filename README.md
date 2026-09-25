@@ -1,14 +1,1 @@
 # COMP535PA
-
-## PA1
-### Group 6
-Jeanette Hu
-Stalbek Ulanbek uulu | TODO
-
-### Implementation Decision:
-- The process IP is always 127.0.0.1 in .conf because all routers run on one machine. If we need to ever run routers on different computers, that value would become each machine's real IP.
-
-
-### Note for the graders:
-- A java short only goes up to 32767, therefore ``` attach 127.0.0.1 50000 ``` would crash terminal() with a NumberFormatException. ``` getShort() ``` won't crash on a number bigger than 32768, but it will silently wrap around to a negative number, which will lead to a failure to bind of our ServerSocket. So please use ports below 32768.
-
