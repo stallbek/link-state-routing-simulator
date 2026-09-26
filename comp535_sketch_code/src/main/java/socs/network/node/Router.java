@@ -253,6 +253,69 @@ public class Router {
   }
 
   /**
+   * Called by requestHandler for type 0, using its already-open streams.
+   * Router A is the client that starts the exchange; router B is this server.
+   * Reply to the first HELLO, then wait for the final HELLO on the same socket.
+   * The caller handles exceptions and closes the connection.
+   */
+  //Overall server side handler for Start command
+  private void requestStartServer(SOSPFPacket helloFromRouterA, ObjectOutputStream out, ObjectInputStream in)
+          throws IOException, ClassNotFoundException {
+
+    RouterDescription routerB = this.rd; //Server
+    Link linkToRouterA = null;
+
+    // Multiple connection threads share this router, so check ports and change
+    // the neighbor's state one thread at a time. Do socket I/O outside this block.
+    synchronized (this) {
+      for (Link link : this.ports) {
+        if (link != null && link.router2.simulatedIPAddress.equals(helloFromRouterA.srcIP)) {
+          linkToRouterA = link;
+          break;
+        }
+      }
+
+      if (linkToRouterA == null) {
+        System.out.println("No attached neighbor " + helloFromRouterA.srcIP);
+        return;
+      }
+
+      //Set A status to INIT part
+      System.out.println("received HELLO from " + helloFromRouterA.srcIP + ";");
+      if (linkToRouterA.router2.status == null) {
+        linkToRouterA.router2.status = RouterStatus.INIT;
+        System.out.println("set " + helloFromRouterA.srcIP + " STATE to INIT;");
+      }
+    }
+
+    // HELLO_ACK from router B to router A
+    SOSPFPacket helloFromRouterB = new SOSPFPacket();
+    helloFromRouterB.sospfType = 0;
+    helloFromRouterB.srcProcessIP = routerB.processIPAddress;
+    helloFromRouterB.srcProcessPort = routerB.processPortNumber;
+    helloFromRouterB.srcIP = routerB.simulatedIPAddress;
+    helloFromRouterB.dstIP = helloFromRouterA.srcIP;
+    helloFromRouterB.routerID = routerB.simulatedIPAddress;
+    helloFromRouterB.neighborID = routerB.simulatedIPAddress;
+    out.writeObject(helloFromRouterB);
+    out.flush();
+
+    // HELLO_ACK from router A to Router B, the third and final one, so it will set A status to two_way
+    SOSPFPacket finalHelloFromRouterA = (SOSPFPacket) in.readObject();
+    if (finalHelloFromRouterA.sospfType == 0
+        && helloFromRouterA.srcIP.equals(finalHelloFromRouterA.srcIP)) {
+      // Protect the shared neighbor state from simultaneous connection threads
+      synchronized (this) {
+        System.out.println("received HELLO from " + finalHelloFromRouterA.srcIP + ";");
+        if (linkToRouterA.router2.status != RouterStatus.TWO_WAY) {
+          linkToRouterA.router2.status = RouterStatus.TWO_WAY;
+          System.out.println("set " + finalHelloFromRouterA.srcIP + " STATE to TWO_WAY;");
+        }
+      }
+    }
+  }
+
+  /**
    * broadcast Hello to neighbors and handles the INIT/TWO_wAY transitions
    */
   private void processStart() {
@@ -329,7 +392,6 @@ public class Router {
   private void processSend(String destinationIP, String message) {
 
   }
-
   /**
    * handle incoming application message packet.
    * This method should be called when a router receives a SOSPFPacket with sospfType = 2 (Application Message).
