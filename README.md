@@ -3,10 +3,15 @@
 ## PA1
 ### Group 6
 Jeanette Hu
+
 Stalbek Ulanbek uulu | TODO
 
 ### Implementation Decision:
 - The process IP is always 127.0.0.1 in .conf because all routers run on one machine. If we need to ever run routers on different computers, that value would become each machine's real IP.
+
+
+### Generative AI Tool Used:
+claude.ai
 
 
 ### Note for the graders:
