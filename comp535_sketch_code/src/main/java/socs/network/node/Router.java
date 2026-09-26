@@ -6,7 +6,6 @@ import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-
 import socs.network.util.Configuration;
 
 
@@ -56,7 +55,7 @@ public class Router {
       while (true) {
         try {
           Socket clientSocket = ss.accept();
-          // handler thread for this socket
+          // handler thread for this socket (requestHandler)
           // print socket info like "connection received from..."
           Thread socketThread = new Thread(() -> {
             requestHandler(clientSocket);
@@ -68,7 +67,6 @@ public class Router {
           System.out.println(e.getMessage());
         }
       }
-
     });
     // marks it as a background helper
     listenerThread.setDaemon(true);
@@ -97,6 +95,34 @@ public class Router {
 
   }
 
+  // Check if a router is trying to attach itself
+  private boolean isSelf(String targetSimulatedIP){
+    return (rd.simulatedIPAddress.equals(targetSimulatedIP));
+  }
+
+  // Check if the source router still have null port, if no, return -1
+  // Else, return the index of the first null port
+  private synchronized int findFreePort(){
+    for (int i = 0; i < ports.length; i++) {
+      if (ports[i] == null) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  // Check if the sender's non-null port already has the target
+  private synchronized boolean isAlreadyAttached(String targetSimulatedIP){
+    for (int i = 0; i < ports.length; i++) {
+      if (ports[i] != null) {
+        if (ports[i].router2.simulatedIPAddress.equals(targetSimulatedIP)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /**
    * attach the link to the remote router, which is identified by the given simulated ip;
    * to establish the connection via socket, you need to indentify the process IP and process Port;
@@ -108,6 +134,21 @@ public class Router {
                              String simulatedIP, short weight) {
 
     // TODO: PA1 client side
+    if (isSelf(simulatedIP)) {
+      System.out.println("Cannot attach to yourself ( " + simulatedIP + " )");
+      return;
+    }
+    if (findFreePort() == -1) {
+      System.out.println("This Router has no free ports!");
+      return;
+    }
+    if (isAlreadyAttached(simulatedIP)) {
+      System.out.println("Already attached to " + simulatedIP);
+      return;
+    }
+
+    // Open the Socket
+
 
                             
   }
@@ -121,9 +162,9 @@ public class Router {
   private void requestHandler(Socket s) {
     // TODO: PA1 server side
     int p = s.getPort(); // other side's temporary outgoing port
-    InetAddress ia = s.getInetAddress(); 
-    System.out.println("Connection received from " + p + ", InetAddress: " + ia);
-    // close the socket
+    InetAddress ia = s.getInetAddress(); // process ip
+    System.out.println("Connection received from " + p + ", Process IP: " + ia);
+    // close the socket (for now) (Need to modify later)
     try {
       s.close();
     } catch (IOException e) {

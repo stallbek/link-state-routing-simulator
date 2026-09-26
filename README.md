@@ -8,6 +8,9 @@ Stalbek Ulanbek uulu | TODO
 
 ### Implementation Decision:
 - The process IP is always 127.0.0.1 in .conf because all routers run on one machine. If we need to ever run routers on different computers, that value would become each machine's real IP.
+- Since we need to tell the difference bewteen an attach request and an attach reply, we extended sospfType.
+- When we are sending the attach message, we also need to tell the receiver the weight and if the attach is rejected/accepted info. Therefore, we decided to create two new fields, short weight and boolean accepted inside SOSPFPacket.
+
 
 
 ### Generative AI Tool Used:
