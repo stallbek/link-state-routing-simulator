@@ -3,8 +3,13 @@ package socs.network.node;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 
+import socs.network.message.SOSPFPacket;
 import socs.network.util.Configuration;
 
 
@@ -46,6 +51,31 @@ public class Router {
   public void launchRouter() {
     printBanner();
     // background accept loop goes here
+    // 1. a background thread
+    Thread listenerThread = new Thread(() -> {
+      // 2. loop forever: (needs a try/catch inside the loop: if connection fails, print err and keep accepting others)
+      // call accept() on server socket, blocks until someone connects, returns a Socket for that connection
+      // go back to accept()
+      while (true) {
+        try {
+          Socket clientSocket = ss.accept();
+          // handler thread for this socket (requestHandler)
+          // print socket info like "connection received from..."
+          Thread socketThread = new Thread(() -> {
+            requestHandler(clientSocket);
+          });
+          socketThread.start();
+        
+        } catch (IOException e) {
+          System.out.println("Error caught inside listener loop!");
+          System.out.println(e.getMessage());
+        }
+      }
+    });
+    // marks it as a background helper
+    listenerThread.setDaemon(true);
+    listenerThread.start(); // returns immediately
+  
   }
 
   /**
@@ -69,6 +99,44 @@ public class Router {
 
   }
 
+  // Check if a router is trying to attach itself
+  private boolean isSelf(String targetSimulatedIP){
+    return (rd.simulatedIPAddress.equals(targetSimulatedIP));
+  }
+
+  // Check if the source router still have null port, if no, return -1
+  // Else, return the index of the first null port, and store the link
+  private synchronized int findFreePort(Link link){
+    for (int i = 0; i < ports.length; i++) {
+      if (ports[i] == null) {
+        ports[i] = link;
+        return i;
+      }
+    }
+    return -1;
+  }
+
+    private synchronized int findFreePort(){
+    for (int i = 0; i < ports.length; i++) {
+      if (ports[i] == null) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  // Check if the sender's non-null port already has the target
+  private synchronized boolean isAlreadyAttached(String targetSimulatedIP){
+    for (int i = 0; i < ports.length; i++) {
+      if (ports[i] != null) {
+        if (ports[i].router2.simulatedIPAddress.equals(targetSimulatedIP)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /**
    * attach the link to the remote router, which is identified by the given simulated ip;
    * to establish the connection via socket, you need to indentify the process IP and process Port;
@@ -80,8 +148,87 @@ public class Router {
                              String simulatedIP, short weight) {
 
     // TODO: PA1 client side
+    if (isSelf(simulatedIP)) {
+      System.out.println("Cannot attach to yourself ( " + simulatedIP + " )");
+      return;
+    }
+    if (findFreePort() == -1) {
+      System.out.println("This Router has no free ports!");
+      return;
+    }
+    if (isAlreadyAttached(simulatedIP)) {
+      System.out.println("Already attached to " + simulatedIP);
+      return;
+    }
 
-                            
+    // Open the Socket
+    try (Socket s = new Socket(processIP, processPort);) {
+      // Get the socket's raw output stream
+      ObjectOutputStream oos = new ObjectOutputStream(s.getOutputStream());
+      oos.flush(); // header is already on its way
+      // Get the raw input stream
+      ObjectInputStream ois = new ObjectInputStream(s.getInputStream());
+
+      SOSPFPacket request = new SOSPFPacket();
+      request.sospfType = 3; // ATTACH_REQUEST
+      request.srcProcessPort = rd.processPortNumber;
+      request.srcProcessIP = rd.processIPAddress;
+      request.srcIP = rd.simulatedIPAddress;
+      request.routerID = rd.simulatedIPAddress;
+      request.neighborID = rd.simulatedIPAddress;
+      request.dstIP = simulatedIP;
+      request.weight = weight;
+
+      // Send it
+      oos.writeObject(request);
+      oos.flush();
+
+      // Read reply
+      // Blocks till target router sends something back(user's Y or N)
+      SOSPFPacket reply = (SOSPFPacket) ois.readObject();
+      // Check if sospfType is ATTACH_REPLY
+      if (reply.sospfType != 4) {
+        // print err and stop
+        System.out.println("Unexpected reply (" + reply.sospfType + ") from " + simulatedIP +"; attach aborted");
+        return;
+      }
+
+      // requestHandler handles here
+      
+      if (reply.accepted) {
+        // create rd for the target
+        RouterDescription targetRd = new RouterDescription();
+        targetRd.processIPAddress = processIP;
+        targetRd.simulatedIPAddress = simulatedIP;
+        targetRd.processPortNumber = processPort;
+        // targetRd.status = null; No HELLO exchanged yet
+
+        // create Link with rd as router1
+        Link link = new Link(rd, targetRd);
+        link.weight = weight;
+        // store the link in a free port
+        // Note: targetRD has already stored its side of the link at this point, so the two routers disagree
+        int portNum = findFreePort(link);
+        if (portNum == -1) {
+          System.out.println("Attach accepted by "+ simulatedIP +", but no free port is left.");
+          return;
+        }
+        // confirm
+        System.out.println("Attached to "+ simulatedIP +" on port "+ portNum +".");
+      } else {
+        // rejected
+        System.out.println("Your attach request has been rejected;");
+      }
+
+
+    } catch (IOException | ClassNotFoundException e) {
+      // ConnectException: nothing is listening at that address and port
+      // OR UnknownHostException: the process IP isn't a valid address
+      System.out.println("Attach to " + processIP + ":" + processPort + " failed.");
+      System.out.println(e.getMessage());
+
+    }
+               
   }
 
 
@@ -90,9 +237,18 @@ public class Router {
    * For example: when router2 tries to attach router1. Router1 can decide whether it will accept this request. 
    * The intuition is that if router2 is an unknown/anomaly router, it is always safe to reject the attached request from router2.
    */
-  private void requestHandler() {
-
+  private void requestHandler(Socket s) {
     // TODO: PA1 server side
+    int p = s.getPort(); // other side's temporary outgoing port
+    InetAddress ia = s.getInetAddress(); // process ip
+    System.out.println("Connection received from " + p + ", Process IP: " + ia);
+    // close the socket (for now) (Need to modify later)
+    try {
+      s.close();
+    } catch (IOException e) {
+      System.out.println("Error caught while closing socket!");
+      System.out.println(e.getMessage());
+    }
 
   }
 

@@ -9,7 +9,7 @@ public class SOSPFPacket implements Serializable {
 
   //for inter-process communication
   // Sender's real socket address
-  // receiver needs these to fill in the process of the new RouterDescription with it creates a Link for an incoming attach
+  // receiver needs these to fill in the process of the new RouterDescription when it creates a Link for an incoming attach
   public String srcProcessIP;
   public short srcProcessPort;
 
@@ -17,8 +17,14 @@ public class SOSPFPacket implements Serializable {
   public String srcIP;
   public String dstIP;
 
+  // weight and accept/reject result
+  public short weight; // used by attach request
+  public boolean accepted; // used by attach reply
+
   //common header (describe the sender)
-  public short sospfType; //0 - HELLO, 1 - LinkState Update(LSAUPDATE), 2 - Application Message
+  public short sospfType; 
+  //0 - HELLO, 1 - LinkState Update(LSAUPDATE), 2 - Application Message
+  //3 - ATTACH_REQUEST, 4 - ATTACH_REPLY
   public String routerID;
 
   //used by HELLO message to identify the sender of the message
