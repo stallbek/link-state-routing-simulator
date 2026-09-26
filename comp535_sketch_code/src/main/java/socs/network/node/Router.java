@@ -3,9 +3,13 @@ package socs.network.node;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+
+import socs.network.message.SOSPFPacket;
 import socs.network.util.Configuration;
 
 
@@ -101,8 +105,18 @@ public class Router {
   }
 
   // Check if the source router still have null port, if no, return -1
-  // Else, return the index of the first null port
-  private synchronized int findFreePort(){
+  // Else, return the index of the first null port, and store the link
+  private synchronized int findFreePort(Link link){
+    for (int i = 0; i < ports.length; i++) {
+      if (ports[i] == null) {
+        ports[i] = link;
+        return i;
+      }
+    }
+    return -1;
+  }
+
+    private synchronized int findFreePort(){
     for (int i = 0; i < ports.length; i++) {
       if (ports[i] == null) {
         return i;
@@ -148,9 +162,73 @@ public class Router {
     }
 
     // Open the Socket
+    try (Socket s = new Socket(processIP, processPort);) {
+      // Get the socket's raw output stream
+      ObjectOutputStream oos = new ObjectOutputStream(s.getOutputStream());
+      oos.flush(); // header is already on its way
+      // Get the raw input stream
+      ObjectInputStream ois = new ObjectInputStream(s.getInputStream());
+
+      SOSPFPacket request = new SOSPFPacket();
+      request.sospfType = 3; // ATTACH_REQUEST
+      request.srcProcessPort = rd.processPortNumber;
+      request.srcProcessIP = rd.processIPAddress;
+      request.srcIP = rd.simulatedIPAddress;
+      request.routerID = rd.simulatedIPAddress;
+      request.neighborID = rd.simulatedIPAddress;
+      request.dstIP = simulatedIP;
+      request.weight = weight;
+
+      // Send it
+      oos.writeObject(request);
+      oos.flush();
+
+      // Read reply
+      // Blocks till target router sends something back(user's Y or N)
+      SOSPFPacket reply = (SOSPFPacket) ois.readObject();
+      // Check if sospfType is ATTACH_REPLY
+      if (reply.sospfType != 4) {
+        // print err and stop
+        System.out.println("Unexpected reply (" + reply.sospfType + ") from " + simulatedIP +"; attach aborted");
+        return;
+      }
+
+      // requestHandler handles here
+      
+      if (reply.accepted) {
+        // create rd for the target
+        RouterDescription targetRd = new RouterDescription();
+        targetRd.processIPAddress = processIP;
+        targetRd.simulatedIPAddress = simulatedIP;
+        targetRd.processPortNumber = processPort;
+        // targetRd.status = null; No HELLO exchanged yet
+
+        // create Link with rd as router1
+        Link link = new Link(rd, targetRd);
+        link.weight = weight;
+        // store the link in a free port
+        // Note: targetRD has already stored its side of the link at this point, so the two routers disagree
+        int portNum = findFreePort(link);
+        if (portNum == -1) {
+          System.out.println("Attach accepted by "+ simulatedIP +", but no free port is left.");
+          return;
+        }
+        // confirm
+        System.out.println("Attached to "+ simulatedIP +" on port "+ portNum +".");
+      } else {
+        // rejected
+        System.out.println("Your attach request has been rejected;");
+      }
 
 
-                            
+    } catch (IOException | ClassNotFoundException e) {
+      // ConnectException: nothing is listening at that address and port
+      // OR UnknownHostException: the process IP isn't a valid address
+      System.out.println("Attach to " + processIP + ":" + processPort + " failed.");
+      System.out.println(e.getMessage());
+
+    }
+               
   }
 
 
