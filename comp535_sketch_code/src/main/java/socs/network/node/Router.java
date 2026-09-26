@@ -1,7 +1,9 @@
 package socs.network.node;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.ServerSocket;
 
 import socs.network.util.Configuration;
 
@@ -15,19 +17,35 @@ public class Router {
   //assuming that all routers are with 4 ports
   Link[] ports = new Link[4];
 
-  // allow startup banner to print them: rd.processIPAddress and rd.processPortNumber
+  private ServerSocket ss;
+
   public Router(Configuration config) {
     rd.simulatedIPAddress = config.getString("socs.network.router.ip");
     rd.processIPAddress = config.getString("socs.network.router.processIP");
     rd.processPortNumber = config.getShort("socs.network.router.processPort");
     lsd = new LinkStateDatabase(rd);
-    // printing them out
+    try {
+      ss = new ServerSocket(rd.processPortNumber);
+    } catch (IOException e) {
+      System.out.println("Could not bind to port " + rd.processPortNumber + "; is another router already using it?");
+      System.exit(1); // A router that can't listen shouldn't keep running
+    }
+  }
+
+
+  private void printBanner() {
+
     System.out.println("========================================");
     System.out.println("Process IP        : " + rd.processIPAddress);
     System.out.println("Process Port      : " + rd.processPortNumber);
     System.out.println("Simulated IP      : " + rd.simulatedIPAddress);
     System.out.println("========================================");
+    
+  }
 
+  public void launchRouter() {
+    printBanner();
+    // background accept loop goes here
   }
 
   /**
