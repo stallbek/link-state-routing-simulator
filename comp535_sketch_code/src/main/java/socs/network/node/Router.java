@@ -3,7 +3,9 @@ package socs.network.node;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 
 import socs.network.util.Configuration;
 
@@ -46,6 +48,32 @@ public class Router {
   public void launchRouter() {
     printBanner();
     // background accept loop goes here
+    // 1. a background thread
+    Thread listenerThread = new Thread(() -> {
+      // 2. loop forever: (needs a try/catch inside the loop: if connection fails, print err and keep accepting others)
+      // call accept() on server socket, blocks until someone connects, returns a Socket for that connection
+      // go back to accept()
+      while (true) {
+        try {
+          Socket clientSocket = ss.accept();
+          // handler thread for this socket
+          // print socket info like "connection received from..."
+          Thread socketThread = new Thread(() -> {
+            requestHandler(clientSocket);
+          });
+          socketThread.start();
+        
+        } catch (IOException e) {
+          System.out.println("Error caught inside listener loop!");
+          System.out.println(e.getMessage());
+        }
+      }
+
+    });
+    // marks it as a background helper
+    listenerThread.setDaemon(true);
+    listenerThread.start(); // returns immediately
+  
   }
 
   /**
@@ -90,9 +118,18 @@ public class Router {
    * For example: when router2 tries to attach router1. Router1 can decide whether it will accept this request. 
    * The intuition is that if router2 is an unknown/anomaly router, it is always safe to reject the attached request from router2.
    */
-  private void requestHandler() {
-
+  private void requestHandler(Socket s) {
     // TODO: PA1 server side
+    int p = s.getPort(); // other side's temporary outgoing port
+    InetAddress ia = s.getInetAddress(); 
+    System.out.println("Connection received from " + p + ", InetAddress: " + ia);
+    // close the socket
+    try {
+      s.close();
+    } catch (IOException e) {
+      System.out.println("Error caught while closing socket!");
+      System.out.println(e.getMessage());
+    }
 
   }
 
