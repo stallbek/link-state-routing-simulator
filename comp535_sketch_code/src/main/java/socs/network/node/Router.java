@@ -8,6 +8,8 @@ import java.io.ObjectOutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 
 import socs.network.message.SOSPFPacket;
 import socs.network.util.Configuration;
@@ -23,6 +25,17 @@ public class Router {
   Link[] ports = new Link[4];
 
   private ServerSocket ss;
+
+  // user's ans queue
+  private BlockingQueue<String> attachAnswers = new LinkedBlockingQueue<>();
+
+  // shared between threads
+  // True while an attach prompt is waiting for Y/N
+  volatile private boolean awaitingAttachAnswer = false;
+
+  // prompt lock: must never be replaced
+  final private Object promptLock = new Object();
+
 
   public Router(Configuration config) {
     rd.simulatedIPAddress = config.getString("socs.network.router.ip");
@@ -116,7 +129,7 @@ public class Router {
     return -1;
   }
 
-    private synchronized int findFreePort(){
+  private synchronized int findFreePort(){
     for (int i = 0; i < ports.length; i++) {
       if (ports[i] == null) {
         return i;
@@ -175,7 +188,7 @@ public class Router {
       request.srcProcessIP = rd.processIPAddress;
       request.srcIP = rd.simulatedIPAddress;
       request.routerID = rd.simulatedIPAddress;
-      request.neighborID = rd.simulatedIPAddress;
+      request.neighborID = rd.simulatedIPAddress; // Note: come back to this when dealing with neighbour?
       request.dstIP = simulatedIP;
       request.weight = weight;
 
@@ -192,8 +205,6 @@ public class Router {
         System.out.println("Unexpected reply (" + reply.sospfType + ") from " + simulatedIP +"; attach aborted");
         return;
       }
-
-      // requestHandler handles here
       
       if (reply.accepted) {
         // create rd for the target
@@ -239,17 +250,89 @@ public class Router {
    */
   private void requestHandler(Socket s) {
     // TODO: PA1 server side
-    int p = s.getPort(); // other side's temporary outgoing port
-    InetAddress ia = s.getInetAddress(); // process ip
-    System.out.println("Connection received from " + p + ", Process IP: " + ia);
-    // close the socket (for now) (Need to modify later)
-    try {
-      s.close();
-    } catch (IOException e) {
-      System.out.println("Error caught while closing socket!");
+    try (Socket sTemp = s) {
+      ObjectOutputStream oos = new ObjectOutputStream(sTemp.getOutputStream());
+      oos.flush();
+      ObjectInputStream ois = new ObjectInputStream(sTemp.getInputStream());
+      
+      SOSPFPacket request = (SOSPFPacket) ois.readObject();
+      // check type
+      if (request.sospfType != 3) { // not ATTACH_REQUEST
+        // TODO: start needs to add HELLO here later
+        System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
+        return;
+      }
+      // handle the attach
+
+      boolean accepted = false;
+
+      // auto reject
+      if (isAlreadyAttached(request.srcIP)) {
+        // rejects without asking the user
+        System.out.println("Rejected attach from " + request.srcIP + ": already attached.");
+      } else if (findFreePort() == -1) {
+        // rejects without asking the user
+        System.out.println("Rejected attach from " + request.srcIP + ": no free port.");
+
+      } else {
+        String ans = "";
+        // prompt lock
+        synchronized(promptLock){
+          // set the flag to true
+          awaitingAttachAnswer = true;
+          
+          // print the prompt 
+          System.out.println("received HELLO from " + request.srcIP + ";");
+          System.out.println("Do you accept this request? (Y/N)");
+
+          // take an ans from the queue. The handler waits here
+          try {
+            ans = attachAnswers.take();
+            
+          } catch (InterruptedException e) {
+            ans = "N"; // if waiting is interrupted, this is safe
+          } finally {
+            // set the flag back to false
+            awaitingAttachAnswer = false;
+          }
+        }
+        // act on the ans
+        if (ans.trim().equalsIgnoreCase("Y")) {
+
+          RouterDescription srcRd = new RouterDescription();
+          srcRd.processIPAddress = request.srcProcessIP;
+          srcRd.simulatedIPAddress = request.srcIP;
+          srcRd.processPortNumber = request.srcProcessPort;
+          // srcRd.status = null; No HELLO exchanged yet
+
+          Link link = new Link(rd, srcRd);
+          link.weight = request.weight;
+          int portNum = findFreePort(link);
+          if (portNum == -1) {
+            accepted = false;
+            System.out.println("Rejected attach from " + request.srcIP + ": no free port.");
+          } else {
+            accepted = true;
+            System.out.println("Accepted attach from " + request.srcIP + " on port " + portNum);
+          }
+        } else { // anything else counts as rejection
+          System.out.println("You rejected the attach request;");
+        }
+      }
+      // build and send reply
+      SOSPFPacket replyPacket = new SOSPFPacket();
+      replyPacket.sospfType = 4; // ATTACH_REPLY
+      replyPacket.accepted = accepted;
+      // can also fill the other fields but processAttach does not really use them
+
+      oos.writeObject(replyPacket);
+      oos.flush();
+
+    } catch (IOException | ClassNotFoundException e) {
+      // handle exception
+      System.out.println("Error caught while handling socket!");
       System.out.println(e.getMessage());
     }
-
   }
 
   /**
@@ -353,53 +436,72 @@ public class Router {
     try {
       InputStreamReader isReader = new InputStreamReader(System.in);
       BufferedReader br = new BufferedReader(isReader);
-      System.out.print(">> ");
-      String command = br.readLine();
       while (true) {
-        if (command.startsWith("detect ")) {
-          String[] cmdLine = command.split(" ");
-          processDetect(cmdLine[1]);
-        } else if (command.startsWith("disconnect ")) {
-          String[] cmdLine = command.split(" ");
-          processDisconnect(Short.parseShort(cmdLine[1]));
-        } else if (command.startsWith("quit")) {
-          processQuit();
-        } else if (command.startsWith("attach ")) {
-          String[] cmdLine = command.split(" ");
-          processAttach(cmdLine[1], Short.parseShort(cmdLine[2]),
-                  cmdLine[3], Short.parseShort(cmdLine[4]));
-        } else if (command.equals("start")) {
-          processStart();
-        } else if (command.equals("connect ")) { // Maybe a bug here? equals? startsWith?
-          String[] cmdLine = command.split(" ");
-          processConnect(cmdLine[1], Short.parseShort(cmdLine[2]),
-                  cmdLine[3], Short.parseShort(cmdLine[4]));
-        } else if (command.equals("neighbors")) {
-          //output neighbors
-          processNeighbors();
-        } else if (command.startsWith("send ")) {
-          //send [Destination IP] [Message]
-          String[] cmdLine = command.split(" ", 3);
-          if (cmdLine.length >= 3) {
-            processSend(cmdLine[1], cmdLine[2]);
-          } else {
-            System.out.println("Usage: send [Destination IP] [Message]");
-          }
-        } else if (command.startsWith("update ")) {
-          //update [port_number] [new_weight]
-          String[] cmdLine = command.split(" ");
-          if (cmdLine.length >= 3) {
-            processUpdate(Short.parseShort(cmdLine[1]), Short.parseShort(cmdLine[2]));
-          } else {
-            System.out.println("Usage: update [port_number] [new_weight]");
-          }
-        } else {
-          //invalid command
-          // maybe print "invalid command" here?
-          break; // maybe keep looping?
-        }
         System.out.print(">> ");
-        command = br.readLine();
+        String command = br.readLine();
+        if (command == null) {
+          break;
+        }
+        // if the flag is true, put the line in queue and skip command handling
+        if (awaitingAttachAnswer) {
+          attachAnswers.offer(command);
+          
+        } else { // otw handle it as a command
+          try {
+            if (command.startsWith("detect ")) {
+              String[] cmdLine = command.split(" ");
+              processDetect(cmdLine[1]);
+            } else if (command.startsWith("disconnect ")) {
+              String[] cmdLine = command.split(" ");
+              processDisconnect(Short.parseShort(cmdLine[1]));
+            } else if (command.startsWith("quit")) {
+              processQuit();
+              break; // Note: Temporary. Since quit should be the only command that exits the console.
+            } else if (command.startsWith("attach ")) {
+              String[] cmdLine = command.split(" ");
+              // deal with missing arguments here
+              if (cmdLine.length >= 5) {
+                processAttach(cmdLine[1], Short.parseShort(cmdLine[2]),
+                      cmdLine[3], Short.parseShort(cmdLine[4]));
+              } else {
+                System.out.println("attach [Process IP] [Process Port] [IP Address] [Link Weight]");
+              }
+            } else if (command.equals("start")) {
+              processStart();
+            } else if (command.startsWith("connect ")) { 
+              String[] cmdLine = command.split(" ");
+              processConnect(cmdLine[1], Short.parseShort(cmdLine[2]),
+                      cmdLine[3], Short.parseShort(cmdLine[4]));
+            } else if (command.equals("neighbors")) {
+              //output neighbors
+              processNeighbors();
+            } else if (command.startsWith("send ")) {
+              //send [Destination IP] [Message]
+              String[] cmdLine = command.split(" ", 3);
+              if (cmdLine.length >= 3) {
+                processSend(cmdLine[1], cmdLine[2]);
+              } else {
+                System.out.println("Usage: send [Destination IP] [Message]");
+              }
+            } else if (command.startsWith("update ")) {
+              //update [port_number] [new_weight]
+              String[] cmdLine = command.split(" ");
+              if (cmdLine.length >= 3) {
+                processUpdate(Short.parseShort(cmdLine[1]), Short.parseShort(cmdLine[2]));
+              } else {
+                System.out.println("Usage: update [port_number] [new_weight]");
+              }
+            } else {
+              //invalid command
+              System.out.println("Unknown command: " + command);
+            }
+            
+          } catch (Exception e) {
+            System.out.println("Invalid command: " + e.getMessage());
+          }
+        }
+        // System.out.print(">> ");
+        // command = br.readLine();
       }
       isReader.close();
       br.close();
