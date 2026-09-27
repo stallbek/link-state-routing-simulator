@@ -315,12 +315,70 @@ public class Router {
     }
   }
 
+  // Client side of START: router A sends HELLO to the attached router B.
+  private void requestStartClient(Link link) {
+    RouterDescription routerA = this.rd; // Client
+    RouterDescription routerB = link.router2; // Server
+
+    //Socket opening like in attach()
+    try (Socket s = new Socket(routerB.processIPAddress, routerB.processPortNumber)) {
+      ObjectOutputStream out = new ObjectOutputStream(s.getOutputStream());
+      out.flush();
+      ObjectInputStream in = new ObjectInputStream(s.getInputStream());
+
+      // First HELLO from router A to router B
+      SOSPFPacket helloFromRouterA = new SOSPFPacket();
+      helloFromRouterA.sospfType = 0;
+      helloFromRouterA.srcProcessIP = routerA.processIPAddress;
+      helloFromRouterA.srcProcessPort = routerA.processPortNumber;
+      helloFromRouterA.srcIP = routerA.simulatedIPAddress;
+      helloFromRouterA.dstIP = routerB.simulatedIPAddress;
+      helloFromRouterA.routerID = routerA.simulatedIPAddress;
+      helloFromRouterA.neighborID = routerA.simulatedIPAddress;
+      out.writeObject(helloFromRouterA);
+      out.flush();
+
+      // Wait for router B's HELLO reply.
+      SOSPFPacket helloFromRouterB = (SOSPFPacket) in.readObject();
+      if (helloFromRouterB.sospfType != 0
+          || !routerB.simulatedIPAddress.equals(helloFromRouterB.srcIP)) {
+        System.out.println("Different router HELLO reply: " + routerB.simulatedIPAddress);
+        return;
+      }
+      // Protect the shared neighbor state from simultaneous connection threads
+      synchronized (this) {
+        System.out.println("received HELLO from " + routerB.simulatedIPAddress + ";");
+        if (routerB.status != RouterStatus.TWO_WAY) {
+          routerB.status = RouterStatus.TWO_WAY;
+          System.out.println("set " + routerB.simulatedIPAddress + " STATE to TWO_WAY;");
+        }
+      }
+
+      // Third and final HELLO_ACK from A to B (server) so B could set status of A to TWO_WAY
+      out.writeObject(helloFromRouterA);
+      out.flush();
+    } catch (IOException | ClassNotFoundException e) {
+      System.out.println("Start with " + routerB.simulatedIPAddress + " failed.");
+      System.out.println(e.getMessage());
+    }
+  }
+
   /**
    * broadcast Hello to neighbors and handles the INIT/TWO_wAY transitions
    */
   private void processStart() {
-
-    // TODO: PA1
+    for (int i = 0; i < this.ports.length; i++) {
+      Link link;
+      // This router can be used by multiple threads, so only one thread at a
+      // time should check this port and the neighbor's state, to prevent the race condiiton
+      synchronized (this) {
+        link = this.ports[i];
+        if (link == null || link.router2.status == RouterStatus.TWO_WAY) {
+          continue;
+        }
+      }
+      requestStartClient(link);
+    }
   }
 
   /**
