@@ -260,6 +260,7 @@ public class Router {
       if (request.sospfType != 3) { // not ATTACH_REQUEST
         if (request.sospfType == 0) { // if it's HELLO
           requestStartServer(request, oos, ois);
+          return;
         } else {
           System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
           return;
