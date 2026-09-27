@@ -259,6 +259,7 @@ public class Router {
    * The caller handles exceptions and closes the connection.
    */
   //Overall server side handler for Start command
+  //Stalbek
   private void requestStartServer(SOSPFPacket helloFromRouterA, ObjectOutputStream out, ObjectInputStream in)
           throws IOException, ClassNotFoundException {
 
@@ -315,7 +316,8 @@ public class Router {
     }
   }
 
-  // Client side of START: router A sends HELLO to the attached router B.
+  // Client side of START: router A sends HELLO to the attached router B
+  //Stalbek
   private void requestStartClient(Link link) {
     RouterDescription routerA = this.rd; // Client
     RouterDescription routerB = link.router2; // Server
@@ -366,6 +368,7 @@ public class Router {
   /**
    * broadcast Hello to neighbors and handles the INIT/TWO_wAY transitions
    */
+  //Stalbek
   private void processStart() {
     for (int i = 0; i < this.ports.length; i++) {
       Link link;
@@ -396,9 +399,16 @@ public class Router {
   /**
    * output the neighbors of the routers
    */
+  //Stalbek
   private void processNeighbors() {
-    // TODO: PA1
+    synchronized (this) {
+      for (Link link : this.ports) {
 
+        if (link != null && link.router2.status == RouterStatus.TWO_WAY) {
+          System.out.println(link.router2.simulatedIPAddress);
+        }
+      }
+    }
   }
 
   /**
