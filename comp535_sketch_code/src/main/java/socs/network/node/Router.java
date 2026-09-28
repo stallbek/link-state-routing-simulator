@@ -291,6 +291,7 @@ public class Router {
 
           // take an ans from the queue. The handler waits here
           try {
+            System.out.print("$ ");
             ans = attachAnswers.take();
             
           } catch (InterruptedException e) {
