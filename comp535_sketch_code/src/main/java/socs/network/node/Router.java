@@ -160,7 +160,7 @@ public class Router {
   private void processAttach(String processIP, short processPort,
                              String simulatedIP, short weight) {
 
-    // TODO: PA1 client side
+    // PA1 client side
     if (isSelf(simulatedIP)) {
       System.out.println("Cannot attach to yourself ( " + simulatedIP + " )");
       return;
@@ -249,7 +249,7 @@ public class Router {
    * The intuition is that if router2 is an unknown/anomaly router, it is always safe to reject the attached request from router2.
    */
   private void requestHandler(Socket s) {
-    // TODO: PA1 server side
+    // PA1 server side
     try (Socket sTemp = s) {
       ObjectOutputStream oos = new ObjectOutputStream(sTemp.getOutputStream());
       oos.flush();
