@@ -7,6 +7,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 // Message format for everything
 public class SOSPFPacket implements Serializable {
 
+  public static final short HELLO = 0;
+  public static final short LSAUPDATE = 1;
+  public static final short APPLICATION_MESSAGE = 2;
+  public static final short ATTACH_REQUEST = 3;
+  public static final short ATTACH_REPLY = 4;
+
   //for inter-process communication
   // Sender's real socket address
   // receiver needs these to fill in the process of the new RouterDescription when it creates a Link for an incoming attach
@@ -21,12 +27,10 @@ public class SOSPFPacket implements Serializable {
   public short weight; // used by attach request
   public boolean accepted; // used by attach reply
 
-  //common header (describe the sender)
+  //common header (describe the sender) see final constants above
   public short sospfType; 
-  //0 - HELLO, 1 - LinkState Update(LSAUPDATE), 2 - Application Message
-  //3 - ATTACH_REQUEST, 4 - ATTACH_REPLY
-  public String routerID;
 
+  public String routerID;
   //used by HELLO message to identify the sender of the message
   //e.g. when router A sends HELLO to its neighbor, it has to fill this field with its own
   //simulated IP address

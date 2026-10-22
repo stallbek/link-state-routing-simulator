@@ -13,6 +13,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 
 import socs.network.message.SOSPFPacket;
 import socs.network.util.Configuration;
+import static socs.network.message.SOSPFPacket.*;
 
 
 public class Router {
@@ -183,7 +184,7 @@ public class Router {
       ObjectInputStream ois = new ObjectInputStream(s.getInputStream());
 
       SOSPFPacket request = new SOSPFPacket();
-      request.sospfType = 3; // ATTACH_REQUEST
+      request.sospfType = ATTACH_REQUEST; 
       request.srcProcessPort = rd.processPortNumber;
       request.srcProcessIP = rd.processIPAddress;
       request.srcIP = rd.simulatedIPAddress;
@@ -200,7 +201,7 @@ public class Router {
       // Blocks till target router sends something back(user's Y or N)
       SOSPFPacket reply = (SOSPFPacket) ois.readObject();
       // Check if sospfType is ATTACH_REPLY
-      if (reply.sospfType != 4) {
+      if (reply.sospfType != ATTACH_REPLY) {
         // print err and stop
         System.out.println("Unexpected reply (" + reply.sospfType + ") from " + simulatedIP +"; attach aborted");
         return;
@@ -249,95 +250,109 @@ public class Router {
    * The intuition is that if router2 is an unknown/anomaly router, it is always safe to reject the attached request from router2.
    */
   private void requestHandler(Socket s) {
-    // PA1 server side
+
     try (Socket sTemp = s) {
       ObjectOutputStream oos = new ObjectOutputStream(sTemp.getOutputStream());
       oos.flush();
       ObjectInputStream ois = new ObjectInputStream(sTemp.getInputStream());
       
       SOSPFPacket request = (SOSPFPacket) ois.readObject();
-      // check type
-      if (request.sospfType != 3) { // not ATTACH_REQUEST
-        if (request.sospfType == 0) { // if it's HELLO
+
+      switch (request.sospfType) {
+        case HELLO:
           requestStartServer(request, oos, ois);
-          return;
-        } else {
+          break;
+        // case LSAUPDATE: 
+        // TODO: PA2
+        //   System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
+        //   break;
+        // case APPLICATION_MESSAGE: 
+        //   System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
+        //   break;
+        case ATTACH_REQUEST:
+          requestAttachServer(request, oos);
+          break;
+        // case ATTACH_REPLY:
+        //   System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
+        //   break;
+        default:
           System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
-          return;
-        }
+          break;
       }
-      // handle the attach
-
-      boolean accepted = false;
-
-      // auto reject
-      if (isAlreadyAttached(request.srcIP)) {
-        // rejects without asking the user
-        System.out.println("Rejected attach from " + request.srcIP + ": already attached.");
-      } else if (findFreePort() == -1) {
-        // rejects without asking the user
-        System.out.println("Rejected attach from " + request.srcIP + ": no free port.");
-
-      } else {
-        String ans = "";
-        // prompt lock
-        synchronized(promptLock){
-          // set the flag to true
-          awaitingAttachAnswer = true;
-          
-          // print the prompt 
-          System.out.println("received HELLO from " + request.srcIP + ";");
-          System.out.println("Do you accept this request? (Y/N)");
-
-          // take an ans from the queue. The handler waits here
-          try {
-            System.out.print("$ ");
-            ans = attachAnswers.take();
-            
-          } catch (InterruptedException e) {
-            ans = "N"; // if waiting is interrupted, this is safe
-          } finally {
-            // set the flag back to false
-            awaitingAttachAnswer = false;
-          }
-        }
-        // act on the ans
-        if (ans.trim().equalsIgnoreCase("Y")) {
-
-          RouterDescription srcRd = new RouterDescription();
-          srcRd.processIPAddress = request.srcProcessIP;
-          srcRd.simulatedIPAddress = request.srcIP;
-          srcRd.processPortNumber = request.srcProcessPort;
-          // srcRd.status = null; No HELLO exchanged yet
-
-          Link link = new Link(rd, srcRd);
-          link.weight = request.weight;
-          int portNum = findFreePort(link);
-          if (portNum == -1) {
-            accepted = false;
-            System.out.println("Rejected attach from " + request.srcIP + ": no free port.");
-          } else {
-            accepted = true;
-            System.out.println("Accepted attach from " + request.srcIP + " on port " + portNum);
-          }
-        } else { // anything else counts as rejection
-          System.out.println("You rejected the attach request;");
-        }
-      }
-      // build and send reply
-      SOSPFPacket replyPacket = new SOSPFPacket();
-      replyPacket.sospfType = 4; // ATTACH_REPLY
-      replyPacket.accepted = accepted;
-      // can also fill the other fields but processAttach does not really use them
-
-      oos.writeObject(replyPacket);
-      oos.flush();
 
     } catch (IOException | ClassNotFoundException e) {
-      // handle exception
       System.out.println("Error caught while handling socket!");
       System.out.println(e.getMessage());
     }
+  }
+
+
+  /**
+   * Called by requestHandler for an ATTACH_REQUEST, it uses the already-open stream, 
+   * and the caller handles exceptions and closes the socket.
+   */ 
+  private void requestAttachServer(SOSPFPacket request, ObjectOutputStream oos) throws IOException {
+    boolean accepted = false;
+
+    // auto reject
+    if (isAlreadyAttached(request.srcIP)) {
+      // rejects without asking the user
+      System.out.println("Rejected attach from " + request.srcIP + ": already attached.");
+    } else if (findFreePort() == -1) {
+      // rejects without asking the user
+      System.out.println("Rejected attach from " + request.srcIP + ": no free port.");
+    } else {
+      String ans = "";
+      // prompt lock
+      synchronized(promptLock){
+        awaitingAttachAnswer = true;
+        
+        System.out.println("received HELLO from " + request.srcIP + ";");
+        System.out.println("Do you accept this request? (Y/N)");
+
+        // take an ans from the queue. The handler waits here
+        try {
+          System.out.print("$ ");
+          ans = attachAnswers.take();
+          
+        } catch (InterruptedException e) {
+          ans = "N"; // if waiting is interrupted, this is safe
+        } finally {
+          awaitingAttachAnswer = false;
+        }
+      }
+      // act on the ans
+      if (ans.trim().equalsIgnoreCase("Y")) {
+
+        RouterDescription srcRd = new RouterDescription();
+        srcRd.processIPAddress = request.srcProcessIP;
+        srcRd.simulatedIPAddress = request.srcIP;
+        srcRd.processPortNumber = request.srcProcessPort;
+        // srcRd.status = null; No HELLO exchanged yet
+
+        Link link = new Link(rd, srcRd);
+        link.weight = request.weight;
+        int portNum = findFreePort(link);
+        if (portNum == -1) {
+          accepted = false;
+          System.out.println("Rejected attach from " + request.srcIP + ": no free port.");
+        } else {
+          accepted = true;
+          System.out.println("Accepted attach from " + request.srcIP + " on port " + portNum);
+        }
+      } else { // anything else counts as rejection
+        System.out.println("You rejected the attach request;");
+      }
+    }
+    // build and send reply
+    SOSPFPacket replyPacket = new SOSPFPacket();
+    replyPacket.sospfType = ATTACH_REPLY; 
+    replyPacket.accepted = accepted;
+    // can also fill the other fields but processAttach does not really use them
+
+    oos.writeObject(replyPacket);
+    oos.flush();
+
   }
 
   /**
@@ -379,7 +394,7 @@ public class Router {
 
     // HELLO_ACK from router B to router A
     SOSPFPacket helloFromRouterB = new SOSPFPacket();
-    helloFromRouterB.sospfType = 0;
+    helloFromRouterB.sospfType = HELLO;
     helloFromRouterB.srcProcessIP = routerB.processIPAddress;
     helloFromRouterB.srcProcessPort = routerB.processPortNumber;
     helloFromRouterB.srcIP = routerB.simulatedIPAddress;
@@ -391,7 +406,7 @@ public class Router {
 
     // HELLO_ACK from router A to Router B, the third and final one, so it will set A status to two_way
     SOSPFPacket finalHelloFromRouterA = (SOSPFPacket) in.readObject();
-    if (finalHelloFromRouterA.sospfType == 0
+    if (finalHelloFromRouterA.sospfType == HELLO
         && helloFromRouterA.srcIP.equals(finalHelloFromRouterA.srcIP)) {
       // Protect the shared neighbor state from simultaneous connection threads
       synchronized (this) {
@@ -418,7 +433,7 @@ public class Router {
 
       // First HELLO from router A to router B
       SOSPFPacket helloFromRouterA = new SOSPFPacket();
-      helloFromRouterA.sospfType = 0;
+      helloFromRouterA.sospfType = HELLO;
       helloFromRouterA.srcProcessIP = routerA.processIPAddress;
       helloFromRouterA.srcProcessPort = routerA.processPortNumber;
       helloFromRouterA.srcIP = routerA.simulatedIPAddress;
@@ -430,7 +445,7 @@ public class Router {
 
       // Wait for router B's HELLO reply.
       SOSPFPacket helloFromRouterB = (SOSPFPacket) in.readObject();
-      if (helloFromRouterB.sospfType != 0
+      if (helloFromRouterB.sospfType != HELLO
           || !routerB.simulatedIPAddress.equals(helloFromRouterB.srcIP)) {
         System.out.println("Different router HELLO reply: " + routerB.simulatedIPAddress);
         return;
