@@ -24,6 +24,8 @@ public class Router {
 
   //assuming that all routers are with 4 ports
   Link[] ports = new Link[4];
+  // true: port claimed by an attach that's still waiting for a reply
+  private boolean[] reservedPorts = {false, false, false, false};
 
   private ServerSocket ss;
 
@@ -118,11 +120,23 @@ public class Router {
     return (rd.simulatedIPAddress.equals(targetSimulatedIP));
   }
 
-  // Check if the source router still have null port, if no, return -1
-  // Else, return the index of the first null port, and store the link
+  // finds a free, unreserved port, claims it atomically, and returns its index or −1
+  private synchronized int reservePort() {
+    for (int i = 0; i < ports.length; i++) {
+      if (ports[i] == null && !reservedPorts[i]) {
+        reservedPorts[i] = true;
+        return i;
+      }
+    }
+    return -1;
+  }
+  
+  
+
+  // returns the index of the first null and unreserved port, and store the link
   private synchronized int findFreePort(Link link){
     for (int i = 0; i < ports.length; i++) {
-      if (ports[i] == null) {
+      if (ports[i] == null && !reservedPorts[i]) {
         ports[i] = link;
         return i;
       }
@@ -132,7 +146,7 @@ public class Router {
 
   private synchronized int findFreePort(){
     for (int i = 0; i < ports.length; i++) {
-      if (ports[i] == null) {
+      if (ports[i] == null && !reservedPorts[i]) {
         return i;
       }
     }
@@ -151,6 +165,24 @@ public class Router {
     return false;
   }
 
+  // takes the index and the Link, and puts the link into that exact slot
+  private synchronized void fillReservedPort(int portIndex, Link link) {
+    if (portIndex == -1) {
+      System.out.println("Cannot fill the port at index -1.");
+      return;
+    }
+    ports[portIndex] = link;
+  }
+
+  // takes the index and clears its reservation flag
+  private synchronized void releaseReservation(int portIndex) {
+    if (portIndex == -1) {
+      System.out.println("Cannot release the port at index -1.");
+      return;
+    }
+    reservedPorts[portIndex] = false;
+  } 
+  
   /**
    * attach the link to the remote router, which is identified by the given simulated ip;
    * to establish the connection via socket, you need to indentify the process IP and process Port;
@@ -161,17 +193,18 @@ public class Router {
   private void processAttach(String processIP, short processPort,
                              String simulatedIP, short weight) {
 
-    // PA1 client side
+    // attach client side
     if (isSelf(simulatedIP)) {
       System.out.println("Cannot attach to yourself ( " + simulatedIP + " )");
       return;
     }
-    if (findFreePort() == -1) {
-      System.out.println("This Router has no free ports!");
-      return;
-    }
     if (isAlreadyAttached(simulatedIP)) {
       System.out.println("Already attached to " + simulatedIP);
+      return;
+    }
+    int reservedPortIndex = reservePort();
+    if (reservedPortIndex == -1) {
+      System.out.println("This Router has no free ports!");
       return;
     }
 
@@ -218,15 +251,10 @@ public class Router {
         // create Link with rd as router1
         Link link = new Link(rd, targetRd);
         link.weight = weight;
-        // store the link in a free port
-        // Note: targetRD has already stored its side of the link at this point, so the two routers disagree
-        int portNum = findFreePort(link);
-        if (portNum == -1) {
-          System.out.println("Attach accepted by "+ simulatedIP +", but no free port is left.");
-          return;
-        }
+        // store the link in the reserved port
+        fillReservedPort(reservedPortIndex, link);
         // confirm
-        System.out.println("Attached to "+ simulatedIP +" on port "+ portNum +".");
+        System.out.println("Attached to "+ simulatedIP +" on port "+ reservedPortIndex +".");
       } else {
         // rejected
         System.out.println("Your attach request has been rejected;");
@@ -239,6 +267,9 @@ public class Router {
       System.out.println("Attach to " + processIP + ":" + processPort + " failed.");
       System.out.println(e.getMessage());
 
+    } finally {
+      // can release port's reservation unconditionally
+      releaseReservation(reservedPortIndex);
     }
                
   }
@@ -323,7 +354,7 @@ public class Router {
       }
       // act on the ans
       if (ans.trim().equalsIgnoreCase("Y")) {
-
+        
         RouterDescription srcRd = new RouterDescription();
         srcRd.processIPAddress = request.srcProcessIP;
         srcRd.simulatedIPAddress = request.srcIP;
@@ -332,7 +363,7 @@ public class Router {
 
         Link link = new Link(rd, srcRd);
         link.weight = request.weight;
-        int portNum = findFreePort(link);
+        int portNum = findFreePort(link); // now it skips reserved ports
         if (portNum == -1) {
           accepted = false;
           System.out.println("Rejected attach from " + request.srcIP + ": no free port.");
