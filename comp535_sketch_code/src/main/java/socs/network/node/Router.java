@@ -293,11 +293,11 @@ public class Router {
         case HELLO:
           requestStartServer(request, oos, ois);
           break;
-        // case LSAUPDATE: 
-        // TODO: PA2
+        // case LSAUPDATE: TODO: PA2
         //   System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
         //   break;
-        // case APPLICATION_MESSAGE: 
+        // case APPLICATION_MESSAGE: TODO: PA2
+        //   calls handleApplicationMessage
         //   System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
         //   break;
         case ATTACH_REQUEST:
@@ -354,7 +354,7 @@ public class Router {
       }
       // act on the ans
       if (ans.trim().equalsIgnoreCase("Y")) {
-        
+
         RouterDescription srcRd = new RouterDescription();
         srcRd.processIPAddress = request.srcProcessIP;
         srcRd.simulatedIPAddress = request.srcIP;
@@ -673,6 +673,11 @@ public class Router {
               } else {
                 System.out.println("Usage: update [port_number] [new_weight]");
               }
+            } else if (command.startsWith("stats ")) {
+              // TODO: PA2
+              // print the number of messages it has sent and received, 
+              // grouped by message type (with the additional ones!)
+
             } else {
               //invalid command
               System.out.println("Unknown command: " + command);
