@@ -30,11 +30,13 @@ Stalbek Ulanbek uulu
 
 ### Implementation Decision:
 
-- The Dijkstra Algorithm function "getShortestPath" is synchronized and fining the shortest path is wrapped entirely inside synchronized in processDetect because we want to make sure that an LSAUPDATE arriving mid-detect wouldn't change the database between computing the path and reading its weights.
+- The Dijkstra Algorithm function "getShortestPath" is synchronized and finding the shortest path is wrapped entirely inside synchronized in processDetect because we want to make sure that an LSAUPDATE arriving mid-detect wouldn't change the database between computing the path and reading its weights.
 - Returning a list of strings (routers) rather than a single string for the shortest path makes more sense to us, so we changed the output format of "getShortestPath".
 
 
 
 ### Note for the graders:
+
+- The Javadocs on processSend and handleApplicationMessage use slightly different wording for what to print from the PA2 PDF. We decided to follow the PDF instead of the Javadocs (we updated the Javadocs). Extra note: "Next hop: ..." is also printed on the source router's terminal. This is not required but we think it's nice to have it. When sending a message, if there's no path, we will print "Path not found", which is not stated in the PDF but we think it's nice to have it. When sending a message to the self-router, it is auto-rejected and prints a message "Cannot send to yourself", which is not stated in the PDF but we think it's nice to have it.
 
 

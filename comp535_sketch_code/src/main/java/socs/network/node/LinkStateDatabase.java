@@ -34,7 +34,7 @@ public class LinkStateDatabase {
    *          or an empty list if no path exists. A one-element list if the destination is this router.
    */
   synchronized List<String> getShortestPath(String destinationIP) {
-    //TODO: PA2
+    // PA2
     List<String> outputPath = new ArrayList<String>();
     // distance so far (best known total weight from the source to each router)
     HashMap<String, Integer> distanceSoFar = new HashMap<>();
