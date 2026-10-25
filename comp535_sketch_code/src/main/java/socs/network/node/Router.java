@@ -8,6 +8,7 @@ import java.io.ObjectOutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 
@@ -97,12 +98,32 @@ public class Router {
   /**
    * output the shortest path to the given destination ip
    * <p/>
-   * format: source ip address  -> ip address -> ... -> destination ip
+   * format: source ip address  -> (weight) ip address -> () ... -> (weight) destination ip
    *
    * @param destinationIP the ip adderss of the destination simulated router
    */
   private void processDetect(String destinationIP) {
-
+    // TODO: PA2
+    // hold the LSDB lock for the whole thing so the LSDB can't change between computing the path and looking up its weights
+    synchronized(lsd) {
+      List<String> shortestPath = lsd.getShortestPath(destinationIP);
+      if (shortestPath.isEmpty()) {
+        System.out.println("Path not found");
+      } else {
+        // format it
+        StringBuilder sb = new StringBuilder();
+        sb.append("Path found: ");
+        sb.append(shortestPath.get(0));
+        for (int i = 1; i < shortestPath.size(); i++) {
+          int weight = lsd.lookUpWeight(shortestPath.get(i - 1), shortestPath.get(i));
+          sb.append(" -> (");
+          sb.append(weight);
+          sb.append(") ");
+          sb.append(shortestPath.get(i));
+        }
+        System.out.println(sb);
+      }
+    }
   }
 
   /**
@@ -630,23 +651,29 @@ public class Router {
           
         } else { // otw handle it as a command
           try {
-            if (command.startsWith("detect ")) {
+            if (command.equals("detect") || command.startsWith("detect ")) {
+              // detect [destination IP]
               String[] cmdLine = command.split(" ");
-              processDetect(cmdLine[1]);
+              // deal with missing arguments here
+              if (cmdLine.length >= 2) {
+                processDetect(cmdLine[1]);
+              } else {
+                System.out.println("Usage: detect [destination IP]");
+              }
             } else if (command.startsWith("disconnect ")) {
               String[] cmdLine = command.split(" ");
               processDisconnect(Short.parseShort(cmdLine[1]));
             } else if (command.startsWith("quit")) {
               processQuit();
               break; // Note: Temporary. Since quit should be the only command that exits the console.
-            } else if (command.startsWith("attach ")) {
+            } else if ( command.equals("attach") || command.startsWith("attach ")) {
               String[] cmdLine = command.split(" ");
               // deal with missing arguments here
               if (cmdLine.length >= 5) {
                 processAttach(cmdLine[1], Short.parseShort(cmdLine[2]),
                       cmdLine[3], Short.parseShort(cmdLine[4]));
               } else {
-                System.out.println("attach [Process IP] [Process Port] [IP Address] [Link Weight]");
+                System.out.println("Usage: attach [Process IP] [Process Port] [IP Address] [Link Weight]");
               }
             } else if (command.equals("start")) {
               processStart();
@@ -673,7 +700,7 @@ public class Router {
               } else {
                 System.out.println("Usage: update [port_number] [new_weight]");
               }
-            } else if (command.startsWith("stats ")) {
+            } else if (command.equals("stats")) {
               // TODO: PA2
               // print the number of messages it has sent and received, 
               // grouped by message type (with the additional ones!)
