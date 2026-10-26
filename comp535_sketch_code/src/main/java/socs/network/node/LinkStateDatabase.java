@@ -24,6 +24,7 @@ public class LinkStateDatabase {
   }
 
   // Add a newly established neighbor to this router's own LSA
+  // Stalbek
   synchronized void updateLocalLink(Link link) {
     LSA localLSA = _store.get(rd.simulatedIPAddress);
     for (LinkDescription description : localLSA.links) {
@@ -41,6 +42,7 @@ public class LinkStateDatabase {
   }
 
   // Return true only if at least one unknown or newer LSA was installed
+  // Stalbek
   synchronized boolean mergeLSAs(Vector<LSA> advertisements) {
     boolean changed = false;
     if (advertisements == null) {
@@ -57,6 +59,7 @@ public class LinkStateDatabase {
   }
 
   // Socket serialization must not race with another thread changing an LSA
+  // Stalbek
   synchronized Vector<LSA> getCopy() {
     Vector<LSA> advertisements = new Vector<>();
     for (LSA lsa : _store.values()) {
@@ -66,6 +69,7 @@ public class LinkStateDatabase {
   }
 
 
+  // Stalbek
   private static LSA copyLSA(LSA original) {
     LSA copy = new LSA();
     copy.linkStateID = original.linkStateID;

@@ -43,6 +43,11 @@ public class Router {
   // prompt lock: must never be replaced
   final private Object promptLock = new Object();
 
+  // [0] hello, [1] lsaupdate and etc...
+  private final long[] sentMessages = new long[5];
+  private final long[] receivedMessages = new long[5];
+  private final Object statsLock = new Object();
+
 
   public Router(Configuration config) {
     rd.simulatedIPAddress = config.getString("socs.network.router.ip");
@@ -449,12 +454,9 @@ public class Router {
     helloFromRouterB.dstIP = helloFromRouterA.srcIP;
     helloFromRouterB.routerID = routerB.simulatedIPAddress;
     helloFromRouterB.neighborID = routerB.simulatedIPAddress;
-    // out.writeObject(helloFromRouterB);
-    // out.flush();
     sendAndCount(out, helloFromRouterB);
 
     // HELLO_ACK from router A to Router B, the third and final one, so it will set A status to two_way
-    // SOSPFPacket finalHelloFromRouterA = (SOSPFPacket) in.readObject();
     SOSPFPacket finalHelloFromRouterA = receiveAndCount(in);
     
     if (finalHelloFromRouterA.sospfType == HELLO
@@ -493,12 +495,9 @@ public class Router {
       helloFromRouterA.dstIP = routerB.simulatedIPAddress;
       helloFromRouterA.routerID = routerA.simulatedIPAddress;
       helloFromRouterA.neighborID = routerA.simulatedIPAddress;
-      // out.writeObject(helloFromRouterA);
-      // out.flush();
       sendAndCount(out, helloFromRouterA);
 
       // Wait for router B's HELLO reply.
-      // SOSPFPacket helloFromRouterB = (SOSPFPacket) in.readObject();
       SOSPFPacket helloFromRouterB = receiveAndCount(in);
       
       if (helloFromRouterB.sospfType != HELLO
@@ -549,7 +548,7 @@ public class Router {
 
 
   //Install newer advertisements and propagate only when the database changed
-
+  // Stalbek
   private void handleLSAUpdate(SOSPFPacket packet) {
     if (lsd.mergeLSAs(packet.lsaArray)) {
       broadcastLSAUpdate(packet.srcIP);
@@ -557,8 +556,8 @@ public class Router {
   }
 
 
-  //Send the entire LSDB to TWO_WAY neighbors, excluding the sender
-  //when forwarding
+  //Send the entire LSDB to TWO_WAY neighbors, excluding the sender when forwarding
+  // Stalbek
   private void broadcastLSAUpdate(String excludedNeighborIP) {
     List<RouterDescription> neighbors = findNeighbors();
     Vector<LSA> advertisements = lsd.getCopy();
@@ -604,7 +603,8 @@ public class Router {
 
   }
 
-  // Return the established neighbors, releasing the lock before callers do I/O.
+  // Return the established neighbors
+  // Stalbek
   private synchronized List<RouterDescription> findNeighbors() {
     List<RouterDescription> neighbors = new ArrayList<>();
     for (Link link : ports) {
@@ -768,21 +768,44 @@ public class Router {
 
 
   // easier for stats to not miss-count
+  // Stalbek
   private void sendAndCount(ObjectOutputStream oos, SOSPFPacket packet) throws IOException{
     oos.writeObject(packet);
     oos.flush();
-    // TODO stats: Stalbek (count one sent for packet.sospfType)
-
+    synchronized (statsLock) {
+      if (packet.sospfType >= 0 && packet.sospfType < sentMessages.length) {
+        sentMessages[packet.sospfType]++;
+      }
+    }
   }
 
+
+  // Stalbek
   private SOSPFPacket receiveAndCount(ObjectInputStream ois) throws IOException, ClassNotFoundException {
     SOSPFPacket receivedPacket = (SOSPFPacket) ois.readObject();
-
-    // TODO stats: Stalbek (count one receive for packet.sospfType)
-
-
+    synchronized (statsLock) {
+      if (receivedPacket.sospfType >= 0 && receivedPacket.sospfType < receivedMessages.length) {
+        receivedMessages[receivedPacket.sospfType]++;
+      }
+    }
     return receivedPacket;
+  }
 
+
+  // Stalbek
+  private void processStats() {
+    synchronized (statsLock) {
+      System.out.println("HELLO sent: " + sentMessages[HELLO]);
+      System.out.println("HELLO received: " + receivedMessages[HELLO]);
+      System.out.println("LSAUPDATE sent: " + sentMessages[LSAUPDATE]);
+      System.out.println("LSAUPDATE received: " + receivedMessages[LSAUPDATE]);
+      System.out.println("APP_MESSAGE sent: " + sentMessages[APPLICATION_MESSAGE]);
+      System.out.println("APP_MESSAGE received: " + receivedMessages[APPLICATION_MESSAGE]);
+      System.out.println("ATTACH_REQUEST sent: " + sentMessages[ATTACH_REQUEST]);
+      System.out.println("ATTACH_REQUEST received: " + receivedMessages[ATTACH_REQUEST]);
+      System.out.println("ATTACH_REPLY sent: " + sentMessages[ATTACH_REPLY]);
+      System.out.println("ATTACH_REPLY received: " + receivedMessages[ATTACH_REPLY]);
+    }
   }
 
   public void terminal() {
@@ -851,10 +874,7 @@ public class Router {
                 System.out.println("Usage: update [port_number] [new_weight]");
               }
             } else if (command.equals("stats")) {
-              // TODO: PA2 (Stalbek)
-              // print the number of messages it has sent and received, 
-              // grouped by message type (with the additional ones!)
-
+              processStats();
             } else {
               //invalid command
               System.out.println("Unknown command: " + command);
