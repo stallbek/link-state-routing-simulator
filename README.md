@@ -40,5 +40,11 @@ Jeanette: Shortest Path Computation and Application Message Forwarding.
 ### Note for the graders:
 
 - The Javadocs on processSend and handleApplicationMessage use slightly different wording for what to print from the PA2 PDF. We decided to follow the PDF instead of the Javadocs (we updated the Javadocs). Extra note: "Next hop: ..." is also printed on the source router's terminal. This is not required but we think it's nice to have it. When sending a message, if there's no path, we will print "Path not found", which is not stated in the PDF but we think it's nice to have it. When sending a message to the self-router, it is auto-rejected and prints a message "Cannot send to yourself", which is not stated in the PDF but we think it's nice to have it.
+- sospfType:
+  HELLO = 0;
+  LSAUPDATE = 1;
+  APPLICATION_MESSAGE = 2;
+  ATTACH_REQUEST = 3;
+  ATTACH_REPLY = 4;
 
 
