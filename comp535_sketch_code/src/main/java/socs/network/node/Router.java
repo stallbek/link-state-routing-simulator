@@ -8,11 +8,14 @@ import java.io.ObjectOutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Vector;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 
 import socs.network.message.SOSPFPacket;
+import socs.network.message.LSA;
 import socs.network.util.Configuration;
 import static socs.network.message.SOSPFPacket.*;
 
@@ -312,8 +315,9 @@ public class Router {
         case HELLO:
           requestStartServer(request, oos, ois);
           break;
-        // case LSAUPDATE: TODO start: Stalbek
-        //   break;
+        case LSAUPDATE:
+          handleLSAUpdate(request);
+          break;
         case APPLICATION_MESSAGE: // PA2 JH
           handleApplicationMessage(request);
           break;
@@ -462,7 +466,9 @@ public class Router {
           linkToRouterA.router2.status = RouterStatus.TWO_WAY;
           System.out.println("set " + finalHelloFromRouterA.srcIP + " STATE to TWO_WAY;");
         }
+        lsd.updateLocalLink(linkToRouterA);
       }
+      broadcastLSAUpdate(null);
     }
   }
 
@@ -500,6 +506,10 @@ public class Router {
         System.out.println("Different router HELLO reply: " + routerB.simulatedIPAddress);
         return;
       }
+
+      // Complete HELLO before publishing this adjacency in our own LSA
+      sendAndCount(out, helloFromRouterA);
+
       // Protect the shared neighbor state from simultaneous connection threads
       synchronized (this) {
         System.out.println("received HELLO from " + routerB.simulatedIPAddress + ";");
@@ -507,12 +517,9 @@ public class Router {
           routerB.status = RouterStatus.TWO_WAY;
           System.out.println("set " + routerB.simulatedIPAddress + " STATE to TWO_WAY;");
         }
+        lsd.updateLocalLink(link);
       }
-
-      // Third and final HELLO_ACK from A to B (server) so B could set status of A to TWO_WAY
-      // out.writeObject(helloFromRouterA);
-      // out.flush();
-      sendAndCount(out, helloFromRouterA);
+      broadcastLSAUpdate(null);
 
     } catch (IOException | ClassNotFoundException e) {
       System.out.println("Start with " + routerB.simulatedIPAddress + " failed.");
@@ -540,6 +547,51 @@ public class Router {
     }
   }
 
+
+  //Install newer advertisements and propagate only when the database changed
+
+  private void handleLSAUpdate(SOSPFPacket packet) {
+    if (lsd.mergeLSAs(packet.lsaArray)) {
+      broadcastLSAUpdate(packet.srcIP);
+    }
+  }
+
+
+  //Send the entire LSDB to TWO_WAY neighbors, excluding the sender
+  //when forwarding
+  private void broadcastLSAUpdate(String excludedNeighborIP) {
+    List<RouterDescription> neighbors = findNeighbors();
+    Vector<LSA> advertisements = lsd.getCopy();
+
+    for (RouterDescription neighbor : neighbors) {
+      if (neighbor.simulatedIPAddress.equals(excludedNeighborIP)) {
+        continue;
+      }
+
+      SOSPFPacket packet = new SOSPFPacket();
+      packet.sospfType = LSAUPDATE;
+      packet.srcProcessIP = rd.processIPAddress;
+      packet.srcProcessPort = rd.processPortNumber;
+      packet.srcIP = rd.simulatedIPAddress;
+      packet.dstIP = neighbor.simulatedIPAddress;
+      packet.routerID = rd.simulatedIPAddress;
+      packet.lsaArray = advertisements;
+
+      try (Socket s = new Socket(neighbor.processIPAddress, neighbor.processPortNumber)) {
+        ObjectOutputStream out = new ObjectOutputStream(s.getOutputStream());
+        out.flush();
+
+        // Read the receiver's stream header, matching the existing socket protocol
+        ObjectInputStream in = new ObjectInputStream(s.getInputStream());
+        sendAndCount(out, packet);
+      }
+      catch (IOException e) {
+        System.out.println("LSAUPDATE ERROR " + neighbor.simulatedIPAddress
+            + " failed " + e.getMessage());
+      }
+    }
+  }
+
   /**
    * attach the link to the remote router, which is identified by the given simulated ip;
    * to establish the connection via socket, you need to indentify the process IP and process Port;
@@ -552,18 +604,24 @@ public class Router {
 
   }
 
+  // Return the established neighbors, releasing the lock before callers do I/O.
+  private synchronized List<RouterDescription> findNeighbors() {
+    List<RouterDescription> neighbors = new ArrayList<>();
+    for (Link link : ports) {
+      if (link != null && link.router2.status == RouterStatus.TWO_WAY) {
+        neighbors.add(link.router2);
+      }
+    }
+    return neighbors;
+  }
+
   /**
    * output the neighbors of the routers
    */
   //Stalbek
   private void processNeighbors() {
-    synchronized (this) {
-      for (Link link : this.ports) {
-
-        if (link != null && link.router2.status == RouterStatus.TWO_WAY) {
-          System.out.println(link.router2.simulatedIPAddress);
-        }
-      }
+    for (RouterDescription neighbor : findNeighbors()) {
+      System.out.println(neighbor.simulatedIPAddress);
     }
   }
 

@@ -4,11 +4,11 @@ import socs.network.message.LSA;
 import socs.network.message.LinkDescription;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Vector;
 
 public class LinkStateDatabase {
 
@@ -21,6 +21,64 @@ public class LinkStateDatabase {
     rd = routerDescription;
     LSA l = initLinkStateDatabase();
     _store.put(l.linkStateID, l);
+  }
+
+  // Add a newly established neighbor to this router's own LSA
+  synchronized void updateLocalLink(Link link) {
+    LSA localLSA = _store.get(rd.simulatedIPAddress);
+    for (LinkDescription description : localLSA.links) {
+      if (description.linkID.equals(link.router2.simulatedIPAddress)) {
+        return;
+      }
+    }
+
+    LinkDescription description = new LinkDescription();
+    description.linkID = link.router2.simulatedIPAddress;
+    description.portNum = link.router2.processPortNumber;
+    description.weight = link.weight;
+    localLSA.links.add(description);
+    localLSA.lsaSeqNumber++;
+  }
+
+  // Return true only if at least one unknown or newer LSA was installed
+  synchronized boolean mergeLSAs(Vector<LSA> advertisements) {
+    boolean changed = false;
+    if (advertisements == null) {
+      return false;
+    }
+    for (LSA incoming : advertisements) {
+      LSA current = _store.get(incoming.linkStateID);
+      if (current == null || incoming.lsaSeqNumber > current.lsaSeqNumber) {
+        _store.put(incoming.linkStateID, copyLSA(incoming));
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  // Socket serialization must not race with another thread changing an LSA
+  synchronized Vector<LSA> getCopy() {
+    Vector<LSA> advertisements = new Vector<>();
+    for (LSA lsa : _store.values()) {
+      advertisements.add(copyLSA(lsa));
+    }
+    return advertisements;
+  }
+
+
+  private static LSA copyLSA(LSA original) {
+    LSA copy = new LSA();
+    copy.linkStateID = original.linkStateID;
+    copy.lsaSeqNumber = original.lsaSeqNumber;
+    for (LinkDescription originalLink : original.links) {
+      LinkDescription link = new LinkDescription();
+      link.linkID = originalLink.linkID;
+      link.portNum = originalLink.portNum;
+      link.tosMetrics = originalLink.tosMetrics;
+      link.weight = originalLink.weight;
+      copy.links.add(link);
+    }
+    return copy;
   }
 
   /**
@@ -149,7 +207,7 @@ public class LinkStateDatabase {
   }
 
 
-  public String toString() {
+  public synchronized String toString() {
     StringBuilder sb = new StringBuilder();
     for (LSA lsa: _store.values()) {
       sb.append(lsa.linkStateID).append("(" + lsa.lsaSeqNumber + ")").append(":\t");

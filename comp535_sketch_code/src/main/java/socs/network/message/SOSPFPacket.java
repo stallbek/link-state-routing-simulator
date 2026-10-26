@@ -36,7 +36,7 @@ public class SOSPFPacket implements Serializable {
   //simulated IP address
   public String neighborID; //neighbor's simulated IP address
 
-  //used by LSAUPDATE
+
   public Vector<LSA> lsaArray = null; // null unless the packet is an LSAUPDATE
 
   //used by Application Message
