@@ -22,6 +22,8 @@ Stalbek Ulanbek uulu
 
 ## PA2
 
+Stalbek: LSAUPDATES and related helper methods, and stats command.
+Jeanette: Shortest Path Computation and Application Message Forwarding.
 
 ### Feedback Addressing:
 - Based on TA's feedback on PA1, "if router A sends attach to router B, and even though router B accepts, router A can fail to allocate a link for router B because router A no longer has an available port." We decided to add another layer of check when the router is searching for a free port. Originally, we say a port is a free port if it's null. Now, the port is only free if it's not filled AND not reserved. This is because, as mentioned in the feedback, we want to reserve the port for the entire duration of the attach so that there are no race conditions. Now, if router A sends attach to router B, A would reserve a non-filled port (if it can find one) for B before A actually sends the request (while preparing for the request). In that way, if B accepts, A would definitely have a port ready to store its link to B. The reservation is then safely released on every outcome (reject, error, or success) in a finally block, so a failed attach never leaves a port stuck.
