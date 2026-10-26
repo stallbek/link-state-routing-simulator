@@ -8,6 +8,7 @@ import java.io.ObjectOutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 
@@ -97,12 +98,32 @@ public class Router {
   /**
    * output the shortest path to the given destination ip
    * <p/>
-   * format: source ip address  -> ip address -> ... -> destination ip
+   * format: source ip address  -> (weight) ip address -> () ... -> (weight) destination ip
    *
    * @param destinationIP the ip adderss of the destination simulated router
    */
   private void processDetect(String destinationIP) {
-
+    // PA2
+    // hold the LSDB lock for the whole thing so the LSDB can't change between computing the path and looking up its weights
+    synchronized(lsd) {
+      List<String> shortestPath = lsd.getShortestPath(destinationIP);
+      if (shortestPath.isEmpty()) {
+        System.out.println("Path not found");
+      } else {
+        // format it
+        StringBuilder sb = new StringBuilder();
+        sb.append("Path found: ");
+        sb.append(shortestPath.get(0));
+        for (int i = 1; i < shortestPath.size(); i++) {
+          int weight = lsd.lookUpWeight(shortestPath.get(i - 1), shortestPath.get(i));
+          sb.append(" -> (");
+          sb.append(weight);
+          sb.append(") ");
+          sb.append(shortestPath.get(i));
+        }
+        System.out.println(sb);
+      }
+    }
   }
 
   /**
@@ -227,12 +248,11 @@ public class Router {
       request.weight = weight;
 
       // Send it
-      oos.writeObject(request);
-      oos.flush();
+      sendAndCount(oos, request);
 
       // Read reply
       // Blocks till target router sends something back(user's Y or N)
-      SOSPFPacket reply = (SOSPFPacket) ois.readObject();
+      SOSPFPacket reply = receiveAndCount(ois);
       // Check if sospfType is ATTACH_REPLY
       if (reply.sospfType != ATTACH_REPLY) {
         // print err and stop
@@ -281,31 +301,25 @@ public class Router {
    * The intuition is that if router2 is an unknown/anomaly router, it is always safe to reject the attached request from router2.
    */
   private void requestHandler(Socket s) {
-
+    // server side
     try (Socket sTemp = s) {
       ObjectOutputStream oos = new ObjectOutputStream(sTemp.getOutputStream());
       oos.flush();
       ObjectInputStream ois = new ObjectInputStream(sTemp.getInputStream());
-      
-      SOSPFPacket request = (SOSPFPacket) ois.readObject();
-
+      // SOSPFPacket request = (SOSPFPacket) ois.readObject();
+      SOSPFPacket request = receiveAndCount(ois);
       switch (request.sospfType) {
         case HELLO:
           requestStartServer(request, oos, ois);
           break;
-        // case LSAUPDATE: TODO: PA2
-        //   System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
+        // case LSAUPDATE: TODO start: Stalbek
         //   break;
-        // case APPLICATION_MESSAGE: TODO: PA2
-        //   calls handleApplicationMessage
-        //   System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
-        //   break;
+        case APPLICATION_MESSAGE: // PA2 JH
+          handleApplicationMessage(request);
+          break;
         case ATTACH_REQUEST:
           requestAttachServer(request, oos);
           break;
-        // case ATTACH_REPLY:
-        //   System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
-        //   break;
         default:
           System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
           break;
@@ -381,8 +395,7 @@ public class Router {
     replyPacket.accepted = accepted;
     // can also fill the other fields but processAttach does not really use them
 
-    oos.writeObject(replyPacket);
-    oos.flush();
+    sendAndCount(oos, replyPacket);
 
   }
 
@@ -432,11 +445,14 @@ public class Router {
     helloFromRouterB.dstIP = helloFromRouterA.srcIP;
     helloFromRouterB.routerID = routerB.simulatedIPAddress;
     helloFromRouterB.neighborID = routerB.simulatedIPAddress;
-    out.writeObject(helloFromRouterB);
-    out.flush();
+    // out.writeObject(helloFromRouterB);
+    // out.flush();
+    sendAndCount(out, helloFromRouterB);
 
     // HELLO_ACK from router A to Router B, the third and final one, so it will set A status to two_way
-    SOSPFPacket finalHelloFromRouterA = (SOSPFPacket) in.readObject();
+    // SOSPFPacket finalHelloFromRouterA = (SOSPFPacket) in.readObject();
+    SOSPFPacket finalHelloFromRouterA = receiveAndCount(in);
+    
     if (finalHelloFromRouterA.sospfType == HELLO
         && helloFromRouterA.srcIP.equals(finalHelloFromRouterA.srcIP)) {
       // Protect the shared neighbor state from simultaneous connection threads
@@ -471,11 +487,14 @@ public class Router {
       helloFromRouterA.dstIP = routerB.simulatedIPAddress;
       helloFromRouterA.routerID = routerA.simulatedIPAddress;
       helloFromRouterA.neighborID = routerA.simulatedIPAddress;
-      out.writeObject(helloFromRouterA);
-      out.flush();
+      // out.writeObject(helloFromRouterA);
+      // out.flush();
+      sendAndCount(out, helloFromRouterA);
 
       // Wait for router B's HELLO reply.
-      SOSPFPacket helloFromRouterB = (SOSPFPacket) in.readObject();
+      // SOSPFPacket helloFromRouterB = (SOSPFPacket) in.readObject();
+      SOSPFPacket helloFromRouterB = receiveAndCount(in);
+      
       if (helloFromRouterB.sospfType != HELLO
           || !routerB.simulatedIPAddress.equals(helloFromRouterB.srcIP)) {
         System.out.println("Different router HELLO reply: " + routerB.simulatedIPAddress);
@@ -491,8 +510,10 @@ public class Router {
       }
 
       // Third and final HELLO_ACK from A to B (server) so B could set status of A to TWO_WAY
-      out.writeObject(helloFromRouterA);
-      out.flush();
+      // out.writeObject(helloFromRouterA);
+      // out.flush();
+      sendAndCount(out, helloFromRouterA);
+
     } catch (IOException | ClassNotFoundException e) {
       System.out.println("Start with " + routerB.simulatedIPAddress + " failed.");
       System.out.println(e.getMessage());
@@ -583,34 +604,126 @@ public class Router {
    * <p/>
    * For each intermediate router on the shortest path (excluding the source and destination), 
    * the router window should print:
-   * "Forwarding packet from <Source IP> to <Destination IP>"
+   * "Forwarding message from <Source IP> to <Destination IP>"
+   * "Next hop: <Next IP>"
    * <p/>
    * When the destination router receives the message, the router window should print:
-   * "Received message from <Source IP>:"
-   * "<Message>"
+   * "Received message from <Source IP>;"
+   * "Message: <Message>"
    *
    * @param destinationIP the simulated IP address of the destination router
    * @param message the message content to send
    */
   private void processSend(String destinationIP, String message) {
+    // reject self
+    if (isSelf(destinationIP)) {
+      System.out.println("Cannot send to yourself");
+      return;
+    }
+    System.out.println("Sending message to " + destinationIP);
+    // build the message packet
+    SOSPFPacket msgPacket = new SOSPFPacket();
+    msgPacket.sospfType = APPLICATION_MESSAGE;
+    msgPacket.srcProcessIP = rd.processIPAddress;
+    msgPacket.srcProcessPort = rd.processPortNumber;
+    msgPacket.srcIP = rd.simulatedIPAddress;
+    msgPacket.dstIP = destinationIP;
+    msgPacket.message = message;
 
+    forwardToNextHop(msgPacket);
   }
+
+
   /**
    * handle incoming application message packet.
    * This method should be called when a router receives a SOSPFPacket with sospfType = 2 (Application Message).
    * <p/>
    * If this router is the destination (packet.dstIP equals this router's simulatedIPAddress):
-   * - Print "Received message from <Source IP>:"
-   * - Print the message content
+   * - Print "Received message from <Source IP>;"
+   * - "Message: <message>"
    * <p/>
    * If this router is an intermediate router:
-   * - Print "Forwarding packet from <Source IP> to <Destination IP>"
+   * - Print "Forwarding message from <Source IP> to <Destination IP>"
    * - Forward the packet to the next hop on the shortest path to the destination
    * - Do NOT print or inspect the message payload
    *
    * @param packet the received application message packet
    */
-  private void handleApplicationMessage(socs.network.message.SOSPFPacket packet) {
+  private void handleApplicationMessage(SOSPFPacket packet) {
+    // if it's for this router
+    if (isSelf(packet.dstIP)) {
+      System.out.println("Received message from " + packet.srcIP + ";");
+      System.out.println("Message: " + packet.message);
+    } else { 
+      System.out.println("Forwarding message from " + packet.srcIP + " to " + packet.dstIP);
+      forwardToNextHop(packet);
+    }
+  }
+
+  // find a TWO_WAY neighbor's Link by simulated IP in ports, to get the process IP and port.
+  private synchronized Link findTwoWayNeighbor(String neighborIP) {
+    // loop over ports, skipping null
+    for (int i = 0; i < ports.length; i++) {
+      if (ports[i] != null) {
+        if (ports[i].router2.simulatedIPAddress.equals(neighborIP) && ports[i].router2.status == RouterStatus.TWO_WAY) {
+          return ports[i];
+        }
+      }
+    }
+    // return null if no slot matches
+    return null;
+
+  }
+
+  // compute the path, take the next hop, find its link, open a socket, send the packet.
+  private void forwardToNextHop(SOSPFPacket packet) {
+    // compute the path with packet's dstIP
+    List<String> shortestPath = lsd.getShortestPath(packet.dstIP);
+    // check if there is a next hop 
+    if (shortestPath.isEmpty()) {
+      System.out.println("Path not found");
+      return;
+    } else if (shortestPath.size() == 1) {
+      // dest is this router (callers handle the self case, this only guards against misuse)
+      System.out.println("Cannot send to yourself!!!!!");
+      return;
+    } 
+    String nextHop = shortestPath.get(1);
+    Link neighborLink = findTwoWayNeighbor(nextHop);
+    if (neighborLink == null) {
+      System.out.println("The next hop " + nextHop + " is not a TWO_WAY neighbor");
+      return;
+    }
+    System.out.println("Next hop: " + nextHop);
+    // open a socket to neighborLink's router2 processIP and port
+    try (Socket s = new Socket(neighborLink.router2.processIPAddress, neighborLink.router2.processPortNumber);) {
+      // create output stream 
+      ObjectOutputStream oos = new ObjectOutputStream(s.getOutputStream());
+      oos.flush();
+      // even with no reply, the sender reads the receiver's stream header so the socket closes cleanly
+      ObjectInputStream ois = new ObjectInputStream(s.getInputStream());
+      sendAndCount(oos, packet);
+    } catch (IOException e) {
+      System.out.println("Forwarding to the next hop: " + nextHop + " failed because of the following error: " + e.getMessage());
+    }
+  }
+
+
+  // easier for stats to not miss-count
+  private void sendAndCount(ObjectOutputStream oos, SOSPFPacket packet) throws IOException{
+    oos.writeObject(packet);
+    oos.flush();
+    // TODO stats: Stalbek (count one sent for packet.sospfType)
+
+  }
+
+  private SOSPFPacket receiveAndCount(ObjectInputStream ois) throws IOException, ClassNotFoundException {
+    SOSPFPacket receivedPacket = (SOSPFPacket) ois.readObject();
+
+    // TODO stats: Stalbek (count one receive for packet.sospfType)
+
+
+    return receivedPacket;
 
   }
 
@@ -630,23 +743,29 @@ public class Router {
           
         } else { // otw handle it as a command
           try {
-            if (command.startsWith("detect ")) {
+            if (command.equals("detect") || command.startsWith("detect ")) {
+              // detect [destination IP]
               String[] cmdLine = command.split(" ");
-              processDetect(cmdLine[1]);
+              // deal with missing arguments here
+              if (cmdLine.length >= 2) {
+                processDetect(cmdLine[1]);
+              } else {
+                System.out.println("Usage: detect [destination IP]");
+              }
             } else if (command.startsWith("disconnect ")) {
               String[] cmdLine = command.split(" ");
               processDisconnect(Short.parseShort(cmdLine[1]));
             } else if (command.startsWith("quit")) {
               processQuit();
               break; // Note: Temporary. Since quit should be the only command that exits the console.
-            } else if (command.startsWith("attach ")) {
+            } else if ( command.equals("attach") || command.startsWith("attach ")) {
               String[] cmdLine = command.split(" ");
               // deal with missing arguments here
               if (cmdLine.length >= 5) {
                 processAttach(cmdLine[1], Short.parseShort(cmdLine[2]),
                       cmdLine[3], Short.parseShort(cmdLine[4]));
               } else {
-                System.out.println("attach [Process IP] [Process Port] [IP Address] [Link Weight]");
+                System.out.println("Usage: attach [Process IP] [Process Port] [IP Address] [Link Weight]");
               }
             } else if (command.equals("start")) {
               processStart();
@@ -673,8 +792,8 @@ public class Router {
               } else {
                 System.out.println("Usage: update [port_number] [new_weight]");
               }
-            } else if (command.startsWith("stats ")) {
-              // TODO: PA2
+            } else if (command.equals("stats")) {
+              // TODO: PA2 (Stalbek)
               // print the number of messages it has sent and received, 
               // grouped by message type (with the additional ones!)
 
