@@ -44,8 +44,8 @@ public class Router {
   final private Object promptLock = new Object();
 
   // [0] hello, [1] lsaupdate and etc...
-  private final long[] sentMessages = new long[5];
-  private final long[] receivedMessages = new long[5];
+  private final long[] sentMessages = new long[ROUTER_DOWN + 1];
+  private final long[] receivedMessages = new long[ROUTER_DOWN + 1];
   private final Object statsLock = new Object();
 
 
@@ -805,6 +805,12 @@ public class Router {
       System.out.println("ATTACH_REQUEST received: " + receivedMessages[ATTACH_REQUEST]);
       System.out.println("ATTACH_REPLY sent: " + sentMessages[ATTACH_REPLY]);
       System.out.println("ATTACH_REPLY received: " + receivedMessages[ATTACH_REPLY]);
+      System.out.println("WEIGHT_UPDATE sent: " + sentMessages[WEIGHT_UPDATE]);
+      System.out.println("WEIGHT_UPDATE received: " + receivedMessages[WEIGHT_UPDATE]);
+      System.out.println("LINK_DOWN sent: " + sentMessages[LINK_DOWN]);
+      System.out.println("LINK_DOWN received: " + receivedMessages[LINK_DOWN]);
+      System.out.println("ROUTER_DOWN sent: " + sentMessages[ROUTER_DOWN]);
+      System.out.println("ROUTER_DOWN received: " + receivedMessages[ROUTER_DOWN]);
     }
   }
 
@@ -852,8 +858,14 @@ public class Router {
               processStart();
             } else if (command.startsWith("connect ")) { 
               String[] cmdLine = command.split(" ");
-              processConnect(cmdLine[1], Short.parseShort(cmdLine[2]),
+              // deal with missing arguments here
+              if (cmdLine.length >= 5) {
+                processConnect(cmdLine[1], Short.parseShort(cmdLine[2]),
                       cmdLine[3], Short.parseShort(cmdLine[4]));
+
+              } else {
+                System.out.println("Usage: connect [Process IP] [Process Port] [IP Address] [Link Weight]");
+              }
             } else if (command.equals("neighbors")) {
               //output neighbors
               processNeighbors();
