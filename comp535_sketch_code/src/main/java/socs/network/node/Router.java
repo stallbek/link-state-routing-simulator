@@ -48,6 +48,9 @@ public class Router {
   private final long[] receivedMessages = new long[ROUTER_DOWN + 1];
   private final Object statsLock = new Object();
 
+  // used in connect to check if start has been run or not
+  private volatile boolean started = false;
+
 
   public Router(Configuration config) {
     rd.simulatedIPAddress = config.getString("socs.network.router.ip");
@@ -219,22 +222,22 @@ public class Router {
    * <p/>
    * NOTE: this command should not trigger link database synchronization
    */
-  private void processAttach(String processIP, short processPort,
+  private Link processAttach(String processIP, short processPort,
                              String simulatedIP, short weight) {
 
     // attach client side
     if (isSelf(simulatedIP)) {
       System.out.println("Cannot attach to yourself ( " + simulatedIP + " )");
-      return;
+      return null;
     }
     if (isAlreadyAttached(simulatedIP)) {
       System.out.println("Already attached to " + simulatedIP);
-      return;
+      return null;
     }
     int reservedPortIndex = reservePort();
     if (reservedPortIndex == -1) {
       System.out.println("This Router has no free ports!");
-      return;
+      return null;
     }
 
     // Open the Socket
@@ -265,7 +268,7 @@ public class Router {
       if (reply.sospfType != ATTACH_REPLY) {
         // print err and stop
         System.out.println("Unexpected reply (" + reply.sospfType + ") from " + simulatedIP +"; attach aborted");
-        return;
+        return null;
       }
       
       if (reply.accepted) {
@@ -283,9 +286,11 @@ public class Router {
         fillReservedPort(reservedPortIndex, link);
         // confirm
         System.out.println("Attached to "+ simulatedIP +" on port "+ reservedPortIndex +".");
+        return link;
       } else {
         // rejected
         System.out.println("Your attach request has been rejected;");
+        return null;
       }
 
 
@@ -294,6 +299,7 @@ public class Router {
       // OR UnknownHostException: the process IP isn't a valid address
       System.out.println("Attach to " + processIP + ":" + processPort + " failed.");
       System.out.println(e.getMessage());
+      return null;
 
     } finally {
       // can release port's reservation unconditionally
@@ -544,6 +550,7 @@ public class Router {
       }
       requestStartClient(link);
     }
+    started = true;
   }
 
 
@@ -601,6 +608,20 @@ public class Router {
   private void processConnect(String processIP, short processPort,
                               String simulatedIP, short weight) {
 
+    // if start is not ran
+    if (!started) {
+      System.out.println("Must run start first before connect.");
+      return;
+    }
+    Link connectLink = processAttach(processIP, processPort, simulatedIP, weight);
+    if (connectLink == null) {
+      return;
+    }
+    requestStartClient(connectLink);
+    if (connectLink.router2.status == RouterStatus.TWO_WAY) {
+      System.out.println("Link established with " + simulatedIP);
+      System.out.println("Broadcasting LSAUPDATE.");
+    }
   }
 
   // Return the established neighbors
@@ -862,7 +883,6 @@ public class Router {
               if (cmdLine.length >= 5) {
                 processConnect(cmdLine[1], Short.parseShort(cmdLine[2]),
                       cmdLine[3], Short.parseShort(cmdLine[4]));
-
               } else {
                 System.out.println("Usage: connect [Process IP] [Process Port] [IP Address] [Link Weight]");
               }
