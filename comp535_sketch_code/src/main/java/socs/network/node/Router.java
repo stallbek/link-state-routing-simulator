@@ -335,6 +335,9 @@ public class Router {
         case ATTACH_REQUEST:
           requestAttachServer(request, oos);
           break;
+        case WEIGHT_UPDATE:
+          handleWeightUpdate(request);
+          break;
         default:
           System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
           break;
@@ -654,13 +657,6 @@ public class Router {
 
   }
 
-  /**
-   * update the weight of an attached link
-   */
-  private void updateWeight(String processIP, short processPort,
-                             String simulatedIP, short weight){
-
-  }
 
   /**
    * update the weight of a specific port.
@@ -671,6 +667,101 @@ public class Router {
    * @param newWeight the new weight/cost for the link attached to this port
    */
   private void processUpdate(short portNumber, short newWeight) {
+    // check port number
+    if (portNumber > 3 || portNumber < 0) {
+      System.out.println("Invalid Port Number for updating the weight.");
+      return;
+    }
+    // check newWeight (Dijkstra breaks with negative weights)
+    if (newWeight <= 0) {
+      System.out.println("Cannot update to a weight less or equal to zero.");
+      return;
+    }
+
+    
+    RouterDescription neighbor;
+    boolean weightUpdated;
+    
+    synchronized(this) {
+      Link link = ports[portNumber];
+      // reject if null
+      if (link == null) {
+        System.out.println("Cannot update weight on an unused port.");
+        return;
+      }
+      // check if TWO_WAY
+      if (link.router2.status != RouterStatus.TWO_WAY) {
+        System.out.println("Cannot update weight on an unestablished link.");
+        return;
+      }
+      // update weight
+      link.weight = newWeight;
+      weightUpdated = lsd.updateLocalLinkWeight(link.router2.simulatedIPAddress, newWeight);
+      neighbor = link.router2;
+    }
+
+    if (!weightUpdated) {
+      System.out.println("Link weight is already " + newWeight);
+      return;
+    }
+
+    // send a WEIGHT_UPDATE packet to the neighbor
+    SOSPFPacket packet = new SOSPFPacket();
+    packet.sospfType = WEIGHT_UPDATE;
+    packet.srcProcessIP = rd.processIPAddress;
+    packet.srcProcessPort = rd.processPortNumber;
+    packet.srcIP = rd.simulatedIPAddress;
+    packet.dstIP = neighbor.simulatedIPAddress;
+    packet.routerID = rd.simulatedIPAddress;
+    packet.weight = newWeight;
+
+    try (Socket s = new Socket(neighbor.processIPAddress, neighbor.processPortNumber);) {
+      // create output stream 
+      ObjectOutputStream oos = new ObjectOutputStream(s.getOutputStream());
+      oos.flush();
+      // even with no reply, the sender reads the receiver's stream header so the socket closes cleanly
+      ObjectInputStream ois = new ObjectInputStream(s.getInputStream());
+      sendAndCount(oos, packet);
+    } catch (IOException e) {
+      System.out.println("Updating weight to: " + neighbor.simulatedIPAddress + " failed because of the following error: " + e.getMessage());
+    }
+
+    broadcastLSAUpdate(null);
+    System.out.println("Link weight updated");
+    System.out.println("Broadcasting LSAUPDATE");
+
+  }
+
+
+  // handle weight update at the server side
+  private void handleWeightUpdate(SOSPFPacket packet) {
+    boolean weightUpdated = false;
+
+    synchronized(this) {
+      // find the link
+      Link found = null;
+      for (Link link : this.ports) {
+        if (link != null && link.router2.simulatedIPAddress.equals(packet.srcIP)) {
+          found = link;
+          break;
+        }
+
+      }
+
+      if (found == null) {
+        System.out.println("No link to " + packet.srcIP + " is found for weight update.");
+        return;
+      } else {
+        // set new weight
+        found.weight = packet.weight;
+        weightUpdated = lsd.updateLocalLinkWeight(packet.srcIP, packet.weight);
+      }
+    }
+
+    if (weightUpdated) {
+      System.out.println("Link weight to " + packet.srcIP + " updated to " + packet.weight);
+      broadcastLSAUpdate(null);
+    }
 
   }
 
@@ -903,7 +994,7 @@ public class Router {
               if (cmdLine.length >= 3) {
                 processUpdate(Short.parseShort(cmdLine[1]), Short.parseShort(cmdLine[2]));
               } else {
-                System.out.println("Usage: update [port_number] [new_weight]");
+                System.out.println("Usage: update [port number] [new weight]");
               }
             } else if (command.equals("stats")) {
               processStats();

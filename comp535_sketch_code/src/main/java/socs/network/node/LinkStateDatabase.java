@@ -196,6 +196,29 @@ public class LinkStateDatabase {
     return -1;
   }
 
+
+  synchronized boolean updateLocalLinkWeight(String neighborIP, int newWeight) {
+    // get LSA
+    LSA myLsa = _store.get(rd.simulatedIPAddress);
+    // loop over its links
+    for (LinkDescription ld: myLsa.links) {
+      if (ld.linkID.equals(neighborIP)) {
+        // check if weight is already newWeight
+        if (ld.weight == newWeight) {
+          return false;
+        }
+        // set the new weight
+        ld.weight = newWeight;
+        // increment lsaSeqNumber
+        myLsa.lsaSeqNumber++;
+        return true;
+      }
+    }
+    // cannot find neighborIP
+    return false;
+
+  }
+
   //initialize the linkstate database by adding an entry about the router itself
   private LSA initLinkStateDatabase() {
     LSA lsa = new LSA();
