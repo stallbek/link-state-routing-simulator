@@ -12,6 +12,9 @@ public class SOSPFPacket implements Serializable {
   public static final short APPLICATION_MESSAGE = 2;
   public static final short ATTACH_REQUEST = 3;
   public static final short ATTACH_REPLY = 4;
+  public static final short WEIGHT_UPDATE = 5;
+  public static final short LINK_DOWN = 6;
+  public static final short ROUTER_DOWN = 7;
 
   //for inter-process communication
   // Sender's real socket address

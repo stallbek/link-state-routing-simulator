@@ -25,7 +25,7 @@ Stalbek Ulanbek uulu
 Stalbek: LSAUPDATES and related helper methods, and stats command.
 Jeanette: Shortest Path Computation and Application Message Forwarding.
 
-### Feedback Addressing:
+### PA1 Feedback Addressing:
 - Based on TA's feedback on PA1, "if router A sends attach to router B, and even though router B accepts, router A can fail to allocate a link for router B because router A no longer has an available port." We decided to add another layer of check when the router is searching for a free port. Originally, we say a port is a free port if it's null. Now, the port is only free if it's not filled AND not reserved. This is because, as mentioned in the feedback, we want to reserve the port for the entire duration of the attach so that there are no race conditions. Now, if router A sends attach to router B, A would reserve a non-filled port (if it can find one) for B before A actually sends the request (while preparing for the request). In that way, if B accepts, A would definitely have a port ready to store its link to B. The reservation is then safely released on every outcome (reject, error, or success) in a finally block, so a failed attach never leaves a port stuck.
 - We also noticed another phenomenon. Router C's attach request arrives while B's user is answering A. It passes B's free-port check, then waits on promptLock. B's user accepts A, which uses B's last port. C's prompt then appears. B's user types Y, but C is rejected with “no free port.” This is still correct and consistent because B rejects, C stores nothing, and both agree there's no link (but it might be a bit user-unfriendly). The reservation doesn't fix this, because we only put a reservation around A's wait, not around B's prompt. We chose not to reserve on B's side, because the port would be held while waiting for a person to answer, and other requests would be turned away even if the user ends up saying N. 
 
@@ -46,5 +46,27 @@ Jeanette: Shortest Path Computation and Application Message Forwarding.
   APPLICATION_MESSAGE = 2;
   ATTACH_REQUEST = 3;
   ATTACH_REPLY = 4;
+
+
+
+## PA3
+
+### PA2 Feedback Addressing:
+No feedback yet.
+
+### Implementation Decision:
+
+
+
+### Note for the graders:
+- sospfType:
+  HELLO = 0;
+  LSAUPDATE = 1;
+  APPLICATION_MESSAGE = 2;
+  ATTACH_REQUEST = 3;
+  ATTACH_REPLY = 4;
+  WEIGHT_UPDATE = 5;
+  LINK_DOWN = 6;
+  ROUTER_DOWN = 7;
 
 

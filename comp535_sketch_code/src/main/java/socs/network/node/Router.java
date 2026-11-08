@@ -44,9 +44,12 @@ public class Router {
   final private Object promptLock = new Object();
 
   // [0] hello, [1] lsaupdate and etc...
-  private final long[] sentMessages = new long[5];
-  private final long[] receivedMessages = new long[5];
+  private final long[] sentMessages = new long[ROUTER_DOWN + 1];
+  private final long[] receivedMessages = new long[ROUTER_DOWN + 1];
   private final Object statsLock = new Object();
+
+  // used in connect to check if start has been run or not
+  private volatile boolean started = false;
 
 
   public Router(Configuration config) {
@@ -219,22 +222,22 @@ public class Router {
    * <p/>
    * NOTE: this command should not trigger link database synchronization
    */
-  private void processAttach(String processIP, short processPort,
+  private Link processAttach(String processIP, short processPort,
                              String simulatedIP, short weight) {
 
     // attach client side
     if (isSelf(simulatedIP)) {
       System.out.println("Cannot attach to yourself ( " + simulatedIP + " )");
-      return;
+      return null;
     }
     if (isAlreadyAttached(simulatedIP)) {
       System.out.println("Already attached to " + simulatedIP);
-      return;
+      return null;
     }
     int reservedPortIndex = reservePort();
     if (reservedPortIndex == -1) {
       System.out.println("This Router has no free ports!");
-      return;
+      return null;
     }
 
     // Open the Socket
@@ -265,7 +268,7 @@ public class Router {
       if (reply.sospfType != ATTACH_REPLY) {
         // print err and stop
         System.out.println("Unexpected reply (" + reply.sospfType + ") from " + simulatedIP +"; attach aborted");
-        return;
+        return null;
       }
       
       if (reply.accepted) {
@@ -283,9 +286,11 @@ public class Router {
         fillReservedPort(reservedPortIndex, link);
         // confirm
         System.out.println("Attached to "+ simulatedIP +" on port "+ reservedPortIndex +".");
+        return link;
       } else {
         // rejected
         System.out.println("Your attach request has been rejected;");
+        return null;
       }
 
 
@@ -294,6 +299,7 @@ public class Router {
       // OR UnknownHostException: the process IP isn't a valid address
       System.out.println("Attach to " + processIP + ":" + processPort + " failed.");
       System.out.println(e.getMessage());
+      return null;
 
     } finally {
       // can release port's reservation unconditionally
@@ -328,6 +334,9 @@ public class Router {
           break;
         case ATTACH_REQUEST:
           requestAttachServer(request, oos);
+          break;
+        case WEIGHT_UPDATE:
+          handleWeightUpdate(request);
           break;
         default:
           System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
@@ -544,6 +553,7 @@ public class Router {
       }
       requestStartClient(link);
     }
+    started = true;
   }
 
 
@@ -601,6 +611,20 @@ public class Router {
   private void processConnect(String processIP, short processPort,
                               String simulatedIP, short weight) {
 
+    // if start is not ran
+    if (!started) {
+      System.out.println("Must run start first before connect.");
+      return;
+    }
+    Link connectLink = processAttach(processIP, processPort, simulatedIP, weight);
+    if (connectLink == null) {
+      return;
+    }
+    requestStartClient(connectLink);
+    if (connectLink.router2.status == RouterStatus.TWO_WAY) {
+      System.out.println("Link established with " + simulatedIP);
+      System.out.println("Broadcasting LSAUPDATE.");
+    }
   }
 
   // Return the established neighbors
@@ -633,13 +657,6 @@ public class Router {
 
   }
 
-  /**
-   * update the weight of an attached link
-   */
-  private void updateWeight(String processIP, short processPort,
-                             String simulatedIP, short weight){
-
-  }
 
   /**
    * update the weight of a specific port.
@@ -650,6 +667,101 @@ public class Router {
    * @param newWeight the new weight/cost for the link attached to this port
    */
   private void processUpdate(short portNumber, short newWeight) {
+    // check port number
+    if (portNumber > 3 || portNumber < 0) {
+      System.out.println("Invalid Port Number for updating the weight.");
+      return;
+    }
+    // check newWeight (Dijkstra breaks with negative weights)
+    if (newWeight <= 0) {
+      System.out.println("Cannot update to a weight less or equal to zero.");
+      return;
+    }
+
+    
+    RouterDescription neighbor;
+    boolean weightUpdated;
+    
+    synchronized(this) {
+      Link link = ports[portNumber];
+      // reject if null
+      if (link == null) {
+        System.out.println("Cannot update weight on an unused port.");
+        return;
+      }
+      // check if TWO_WAY
+      if (link.router2.status != RouterStatus.TWO_WAY) {
+        System.out.println("Cannot update weight on an unestablished link.");
+        return;
+      }
+      // update weight
+      link.weight = newWeight;
+      weightUpdated = lsd.updateLocalLinkWeight(link.router2.simulatedIPAddress, newWeight);
+      neighbor = link.router2;
+    }
+
+    if (!weightUpdated) {
+      System.out.println("Link weight is already " + newWeight);
+      return;
+    }
+
+    // send a WEIGHT_UPDATE packet to the neighbor
+    SOSPFPacket packet = new SOSPFPacket();
+    packet.sospfType = WEIGHT_UPDATE;
+    packet.srcProcessIP = rd.processIPAddress;
+    packet.srcProcessPort = rd.processPortNumber;
+    packet.srcIP = rd.simulatedIPAddress;
+    packet.dstIP = neighbor.simulatedIPAddress;
+    packet.routerID = rd.simulatedIPAddress;
+    packet.weight = newWeight;
+
+    try (Socket s = new Socket(neighbor.processIPAddress, neighbor.processPortNumber);) {
+      // create output stream 
+      ObjectOutputStream oos = new ObjectOutputStream(s.getOutputStream());
+      oos.flush();
+      // even with no reply, the sender reads the receiver's stream header so the socket closes cleanly
+      ObjectInputStream ois = new ObjectInputStream(s.getInputStream());
+      sendAndCount(oos, packet);
+    } catch (IOException e) {
+      System.out.println("Updating weight to: " + neighbor.simulatedIPAddress + " failed because of the following error: " + e.getMessage());
+    }
+
+    broadcastLSAUpdate(null);
+    System.out.println("Link weight updated");
+    System.out.println("Broadcasting LSAUPDATE");
+
+  }
+
+
+  // handle weight update at the server side
+  private void handleWeightUpdate(SOSPFPacket packet) {
+    boolean weightUpdated = false;
+
+    synchronized(this) {
+      // find the link
+      Link found = null;
+      for (Link link : this.ports) {
+        if (link != null && link.router2.simulatedIPAddress.equals(packet.srcIP)) {
+          found = link;
+          break;
+        }
+
+      }
+
+      if (found == null) {
+        System.out.println("No link to " + packet.srcIP + " is found for weight update.");
+        return;
+      } else {
+        // set new weight
+        found.weight = packet.weight;
+        weightUpdated = lsd.updateLocalLinkWeight(packet.srcIP, packet.weight);
+      }
+    }
+
+    if (weightUpdated) {
+      System.out.println("Link weight to " + packet.srcIP + " updated to " + packet.weight);
+      broadcastLSAUpdate(null);
+    }
 
   }
 
@@ -805,6 +917,12 @@ public class Router {
       System.out.println("ATTACH_REQUEST received: " + receivedMessages[ATTACH_REQUEST]);
       System.out.println("ATTACH_REPLY sent: " + sentMessages[ATTACH_REPLY]);
       System.out.println("ATTACH_REPLY received: " + receivedMessages[ATTACH_REPLY]);
+      System.out.println("WEIGHT_UPDATE sent: " + sentMessages[WEIGHT_UPDATE]);
+      System.out.println("WEIGHT_UPDATE received: " + receivedMessages[WEIGHT_UPDATE]);
+      System.out.println("LINK_DOWN sent: " + sentMessages[LINK_DOWN]);
+      System.out.println("LINK_DOWN received: " + receivedMessages[LINK_DOWN]);
+      System.out.println("ROUTER_DOWN sent: " + sentMessages[ROUTER_DOWN]);
+      System.out.println("ROUTER_DOWN received: " + receivedMessages[ROUTER_DOWN]);
     }
   }
 
@@ -852,8 +970,13 @@ public class Router {
               processStart();
             } else if (command.startsWith("connect ")) { 
               String[] cmdLine = command.split(" ");
-              processConnect(cmdLine[1], Short.parseShort(cmdLine[2]),
+              // deal with missing arguments here
+              if (cmdLine.length >= 5) {
+                processConnect(cmdLine[1], Short.parseShort(cmdLine[2]),
                       cmdLine[3], Short.parseShort(cmdLine[4]));
+              } else {
+                System.out.println("Usage: connect [Process IP] [Process Port] [IP Address] [Link Weight]");
+              }
             } else if (command.equals("neighbors")) {
               //output neighbors
               processNeighbors();
@@ -871,7 +994,7 @@ public class Router {
               if (cmdLine.length >= 3) {
                 processUpdate(Short.parseShort(cmdLine[1]), Short.parseShort(cmdLine[2]));
               } else {
-                System.out.println("Usage: update [port_number] [new_weight]");
+                System.out.println("Usage: update [port number] [new weight]");
               }
             } else if (command.equals("stats")) {
               processStats();
