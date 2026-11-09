@@ -51,6 +51,9 @@ Jeanette: Shortest Path Computation and Application Message Forwarding.
 
 ## PA3
 
+### Collaboration:
+We divided the work by command: Stalbek implemented disconnect and quit; Jeanette implemented connect and update.
+
 ### PA2 Feedback Addressing:
 No feedback yet.
 
@@ -58,7 +61,11 @@ No feedback yet.
 - Removed private void updateWeight(String processIP, short processPort, String simulatedIP, short weight) from Router.java. Added a synchronized boolean updateLocalLinkWeight(String neighborIP, int newWeight) in LinkStateDatabase.java. This is because we want to keep the pattern of "only LSDB methods modify the LSA", not scattered through Router.java.
 
 
-
+- Disconnect, graceful notifications, and heartbeat failures share the same cleanup helper. It removes the link, frees the port, updates the local LSA, and prevents duplicate removals.
+- Quit saves its neighbors before clearing links, sends the final LSAUPDATE and ROUTER_DOWN notifications, then closes the listener and exits. A shutdown flag prevents new links during cleanup.
+- Heartbeat scheduling is kept in a separate HeartbeatMonitor class. Four daemon workers check neighbors independently; monitoring stops on link removal or quit.
+- Failure detection combines LINK_DOWN/ROUTER_DOWN notifications with heartbeats for unexpected crashes. Probes begin after two seconds and repeat two seconds after completion, with one-second connection/read timeouts. Three consecutive failures remove the link; a valid acknowledgment resets the counter. Heartbeats do not change HELLO state.
+- A restarted router keeps its current links and reissues its LSA above retained old sequence numbers. After old adjacency cleanup, reconnect manually using attach/start or start/connect with the same simulated IP.
 
 ### Note for the graders:
 - sospfType:
@@ -70,6 +77,8 @@ No feedback yet.
   WEIGHT_UPDATE = 5;
   LINK_DOWN = 6;
   ROUTER_DOWN = 7;
+  HEARTBEAT = 8;
+  HEARTBEAT_ACK = 9;
 
 - If the WEIGHT_UPDATE socket failed to send, the two endpoints end up with different weights. This only happens if the neighbor is unreachable, in which case failure detection will remove the link anyway, so it's reasonable to accept.
 
