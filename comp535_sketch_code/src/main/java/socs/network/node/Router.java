@@ -144,8 +144,27 @@ public class Router {
    *
    * @param portNumber the port number which the link attaches at
    */
+  //Stalbek
   private void processDisconnect(short portNumber) {
+    Link link;
+    synchronized (this) {
+      if (portNumber < 0 || portNumber >= ports.length) {
+        System.out.println("Invalid port: must be between 0 and 3");
+        return;
+      }
+      link = ports[portNumber];
+      if (link == null) {
+        System.out.println("Port " + portNumber + " is unused");
+        return;
+      }
+      removeLocalAdjacency(link);
+    }
 
+    // Local removal is committed before any potentially failing network I/O
+    System.out.println("Port " + portNumber + " disconnected");
+    notifyAdjacencyDown(link.router2, LINK_DOWN);
+    System.out.println("Broadcasting LSAUPDATE");
+    broadcastLSAUpdate(null);
   }
 
   //Stalbek
@@ -1042,9 +1061,17 @@ public class Router {
               } else {
                 System.out.println("Usage: detect [destination IP]");
               }
-            } else if (command.startsWith("disconnect ")) {
-              String[] cmdLine = command.split(" ");
-              processDisconnect(Short.parseShort(cmdLine[1]));
+            } else if (command.trim().matches("disconnect(?:\\s.*)?")) {
+              String[] cmdLine = command.trim().split("\\s+");
+              if (cmdLine.length != 2) {
+                System.out.println("Usage: disconnect [Port Number]");
+              } else {
+                try {
+                  processDisconnect(Short.parseShort(cmdLine[1]));
+                } catch (NumberFormatException e) {
+                  System.out.println("Usage: disconnect [Port Number] (0-3)");
+                }
+              }
             } else if (command.startsWith("quit")) {
               processQuit();
               break; // Note: Temporary. Since quit should be the only command that exits the console.
