@@ -45,14 +45,15 @@ public class Router {
   final private Object promptLock = new Object();
 
   // [0] hello, [1] lsaupdate and etc...
-  private final long[] sentMessages = new long[ROUTER_DOWN + 1];
-  private final long[] receivedMessages = new long[ROUTER_DOWN + 1];
+  private final long[] sentMessages = new long[HEARTBEAT_ACK + 1];
+  private final long[] receivedMessages = new long[HEARTBEAT_ACK + 1];
   private final Object statsLock = new Object();
 
   // used in connect to check if start has been run or not
   private volatile boolean started = false;
   // Protected by this router's monitor.
   private boolean shuttingDown = false;
+  private HeartbeatMonitor heartbeatMonitor;
 
 
   public Router(Configuration config) {
@@ -80,6 +81,13 @@ public class Router {
   }
 
   public void launchRouter() { 
+    synchronized (this) {
+      if (shuttingDown || heartbeatMonitor != null) return;
+      heartbeatMonitor = new HeartbeatMonitor(this::probeNeighbor, this::handleHeartbeatFailure);
+      for (Link link : ports) {
+        if (link != null) heartbeatMonitor.watch(link);
+      }
+    }
     printBanner();
     // background accept loop goes here
     // 1. a background thread
@@ -180,6 +188,7 @@ public class Router {
     }
     for (int i = 0; i < ports.length; i++) {
       if (ports[i] == expectedLink) {
+        if (heartbeatMonitor != null) heartbeatMonitor.unwatch(expectedLink);
         ports[i] = null;
         expectedLink.router2.status = null;
         lsd.removeLocalLink(expectedLink.router2.simulatedIPAddress);
@@ -198,6 +207,65 @@ public class Router {
       }
     }
     return false;
+  }
+
+  private boolean matchesEndpoint(RouterDescription neighbor, SOSPFPacket packet) {
+    return neighbor.simulatedIPAddress.equals(packet.srcIP)
+        && neighbor.processIPAddress.equals(packet.srcProcessIP)
+        && neighbor.processPortNumber == packet.srcProcessPort;
+  }
+
+  private SOSPFPacket heartbeatPacket(String destinationIP, short type) {
+    SOSPFPacket packet = new SOSPFPacket();
+    packet.sospfType = type;
+    packet.srcIP = rd.simulatedIPAddress;
+    packet.dstIP = destinationIP;
+    packet.srcProcessIP = rd.processIPAddress;
+    packet.srcProcessPort = rd.processPortNumber;
+    packet.routerID = rd.simulatedIPAddress;
+    return packet;
+  }
+
+  private boolean probeNeighbor(Link link) {
+    if (!isAttachedLink(link)) return false;
+    RouterDescription neighbor = link.router2;
+    try (Socket socket = new Socket()) {
+      socket.connect(new InetSocketAddress(neighbor.processIPAddress, neighbor.processPortNumber), 1000);
+      socket.setSoTimeout(1000);
+      ObjectOutputStream out = new ObjectOutputStream(socket.getOutputStream());
+      out.flush();
+      ObjectInputStream in = new ObjectInputStream(socket.getInputStream());
+      sendAndCount(out, heartbeatPacket(neighbor.simulatedIPAddress, HEARTBEAT));
+      SOSPFPacket reply = receiveAndCount(in);
+      return reply != null && reply.sospfType == HEARTBEAT_ACK && reply.accepted
+          && rd.simulatedIPAddress.equals(reply.dstIP) && matchesEndpoint(neighbor, reply);
+    } catch (IOException | ClassNotFoundException | ClassCastException e) {
+      return false;
+    }
+  }
+
+  private void handleHeartbeat(SOSPFPacket request, ObjectOutputStream out) throws IOException {
+    if (!rd.simulatedIPAddress.equals(request.dstIP)) return;
+    SOSPFPacket reply = heartbeatPacket(request.srcIP, HEARTBEAT_ACK);
+    synchronized (this) {
+      if (!shuttingDown) {
+        for (Link link : ports) {
+          if (link != null && matchesEndpoint(link.router2, request)) {
+            reply.accepted = true;
+            break;
+          }
+        }
+      }
+    }
+    sendAndCount(out, reply);
+  }
+
+  private void handleHeartbeatFailure(Link link) {
+    synchronized (this) {
+      if (shuttingDown || !removeLocalAdjacency(link)) return;
+    }
+    System.out.println("Adjacency to " + link.router2.simulatedIPAddress + " removed (heartbeat timeout)");
+    broadcastLSAUpdate(null);
   }
 
   //Stalbek
@@ -278,6 +346,7 @@ public class Router {
     for (int i = 0; i < ports.length; i++) {
       if (ports[i] == null && !reservedPorts[i]) {
         ports[i] = link;
+        if (heartbeatMonitor != null) heartbeatMonitor.watch(link);
         return i;
       }
     }
@@ -314,6 +383,7 @@ public class Router {
       return false;
     }
     ports[portIndex] = link;
+    if (heartbeatMonitor != null) heartbeatMonitor.watch(link);
     return true;
   }
 
@@ -454,6 +524,9 @@ public class Router {
         case LINK_DOWN:
         case ROUTER_DOWN:
           handleAdjacencyDown(request);
+          break;
+        case HEARTBEAT:
+          handleHeartbeat(request, oos);
           break;
         default:
           System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
@@ -683,8 +756,14 @@ public class Router {
   //Install newer advertisements and propagate only when the database changed
   // Stalbek
   private void handleLSAUpdate(SOSPFPacket packet) {
-    if (lsd.mergeLSAs(packet.lsaArray)) {
-      broadcastLSAUpdate(packet.srcIP);
+    LinkStateDatabase.MergeResult result;
+    synchronized (this) {
+      if (shuttingDown) return;
+      result = lsd.mergeLSAs(packet.lsaArray);
+    }
+    if (result != LinkStateDatabase.MergeResult.UNCHANGED) {
+      // The sender also needs our corrected LSA after same-IP restart recovery.
+      broadcastLSAUpdate(result == LinkStateDatabase.MergeResult.LOCAL_REISSUED ? null : packet.srcIP);
     }
   }
 
@@ -788,6 +867,7 @@ public class Router {
     synchronized (this) {
       if (shuttingDown) return;
       shuttingDown = true;
+      if (heartbeatMonitor != null) heartbeatMonitor.close();
       for (int i = 0; i < ports.length; i++) {
         if (ports[i] != null) {
           neighbors.add(ports[i].router2);
@@ -1082,6 +1162,10 @@ public class Router {
       System.out.println("LINK_DOWN received: " + receivedMessages[LINK_DOWN]);
       System.out.println("ROUTER_DOWN sent: " + sentMessages[ROUTER_DOWN]);
       System.out.println("ROUTER_DOWN received: " + receivedMessages[ROUTER_DOWN]);
+      System.out.println("HEARTBEAT sent: " + sentMessages[HEARTBEAT]);
+      System.out.println("HEARTBEAT received: " + receivedMessages[HEARTBEAT]);
+      System.out.println("HEARTBEAT_ACK sent: " + sentMessages[HEARTBEAT_ACK]);
+      System.out.println("HEARTBEAT_ACK received: " + receivedMessages[HEARTBEAT_ACK]);
     }
   }
 

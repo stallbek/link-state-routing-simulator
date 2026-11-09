@@ -63,21 +63,50 @@ public class LinkStateDatabase {
     }
   }
 
-  // Return true only if at least one unknown or newer LSA was installed
+  enum MergeResult { UNCHANGED, REMOTE_CHANGED, LOCAL_REISSUED }
+
+  // Only this router may originate its local links, even after a restart.
   // Stalbek
-  synchronized boolean mergeLSAs(Vector<LSA> advertisements) {
-    boolean changed = false;
+  synchronized MergeResult mergeLSAs(Vector<LSA> advertisements) {
+    MergeResult result = MergeResult.UNCHANGED;
     if (advertisements == null) {
-      return false;
+      return result;
     }
     for (LSA incoming : advertisements) {
       LSA current = _store.get(incoming.linkStateID);
+      if (rd.simulatedIPAddress.equals(incoming.linkStateID)) {
+        if (incoming.lsaSeqNumber > current.lsaSeqNumber
+            || (incoming.lsaSeqNumber == current.lsaSeqNumber && !sameLinks(current, incoming))) {
+          current.lsaSeqNumber = incoming.lsaSeqNumber + 1;
+          result = MergeResult.LOCAL_REISSUED;
+        }
+        continue;
+      }
       if (current == null || incoming.lsaSeqNumber > current.lsaSeqNumber) {
         _store.put(incoming.linkStateID, copyLSA(incoming));
-        changed = true;
+        if (result == MergeResult.UNCHANGED) result = MergeResult.REMOTE_CHANGED;
       }
     }
-    return changed;
+    return result;
+  }
+
+  // Link order is not part of an advertisement's topology.
+  private static boolean sameLinks(LSA left, LSA right) {
+    List<LinkDescription> unmatched = new ArrayList<>(right.links);
+    for (LinkDescription link : left.links) {
+      boolean found = false;
+      for (int i = 0; i < unmatched.size(); i++) {
+        LinkDescription other = unmatched.get(i);
+        if (link.linkID.equals(other.linkID) && link.portNum == other.portNum
+            && link.weight == other.weight && link.tosMetrics == other.tosMetrics) {
+          unmatched.remove(i);
+          found = true;
+          break;
+        }
+      }
+      if (!found) return false;
+    }
+    return unmatched.isEmpty();
   }
 
   // Socket serialization must not race with another thread changing an LSA

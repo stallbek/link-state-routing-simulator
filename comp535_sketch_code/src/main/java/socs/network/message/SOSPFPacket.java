@@ -15,6 +15,8 @@ public class SOSPFPacket implements Serializable {
   public static final short WEIGHT_UPDATE = 5;
   public static final short LINK_DOWN = 6;
   public static final short ROUTER_DOWN = 7;
+  public static final short HEARTBEAT = 8;
+  public static final short HEARTBEAT_ACK = 9;
 
   //for inter-process communication
   // Sender's real socket address
@@ -28,7 +30,7 @@ public class SOSPFPacket implements Serializable {
 
   // weight and accept/reject result
   public short weight; // used by attach request
-  public boolean accepted; // used by attach reply
+  public boolean accepted; // attach reply or heartbeat adjacency confirmation
 
   //common header (describe the sender) see final constants above
   public short sospfType; 
