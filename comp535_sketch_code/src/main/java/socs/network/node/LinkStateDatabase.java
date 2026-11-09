@@ -41,6 +41,20 @@ public class LinkStateDatabase {
     localLSA.lsaSeqNumber++;
   }
 
+  //Stalbek
+  // Only the originator changes its own LSA
+  synchronized boolean removeLocalLink(String neighborIP) {
+    if (rd.simulatedIPAddress.equals(neighborIP)) {
+      return false;
+    }
+    LSA localLSA = _store.get(rd.simulatedIPAddress);
+    boolean removed = localLSA.links.removeIf(link -> link.linkID.equals(neighborIP));
+    if (removed) {
+      localLSA.lsaSeqNumber++;
+    }
+    return removed;
+  }
+
   // Return true only if at least one unknown or newer LSA was installed
   // Stalbek
   synchronized boolean mergeLSAs(Vector<LSA> advertisements) {

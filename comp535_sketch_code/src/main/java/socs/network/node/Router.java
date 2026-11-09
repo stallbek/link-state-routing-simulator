@@ -6,6 +6,7 @@ import java.io.InputStreamReader;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
@@ -145,6 +146,86 @@ public class Router {
    */
   private void processDisconnect(short portNumber) {
 
+  }
+
+  //Stalbek
+  // Clear only this link instance, a replacement attachment must not be removed
+  private synchronized boolean removeLocalAdjacency(Link expectedLink) {
+    if (expectedLink == null) {
+      return false;
+    }
+    for (int i = 0; i < ports.length; i++) {
+      if (ports[i] == expectedLink) {
+        ports[i] = null;
+        expectedLink.router2.status = null;
+        lsd.removeLocalLink(expectedLink.router2.simulatedIPAddress);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  //Stalbek
+  private synchronized boolean isAttachedLink(Link expectedLink) {
+    for (Link link : ports) {
+      if (link == expectedLink) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  //Stalbek
+  // One-way graceful failure notification, callers own local cleanup and flooding
+  private void notifyAdjacencyDown(RouterDescription neighbor, short packetType) {
+    if (packetType != LINK_DOWN && packetType != ROUTER_DOWN) {
+      throw new IllegalArgumentException("Expected LINK_DOWN or ROUTER_DOWN");
+    }
+    SOSPFPacket packet = new SOSPFPacket();
+    packet.sospfType = packetType;
+    packet.srcIP = rd.simulatedIPAddress;
+    packet.dstIP = neighbor.simulatedIPAddress;
+    packet.srcProcessIP = rd.processIPAddress;
+    packet.srcProcessPort = rd.processPortNumber;
+    packet.routerID = rd.simulatedIPAddress;
+
+    try (Socket socket = new Socket()) {
+      socket.connect(new InetSocketAddress(neighbor.processIPAddress,
+          neighbor.processPortNumber), 3000);
+      socket.setSoTimeout(3000);
+      ObjectOutputStream out = new ObjectOutputStream(socket.getOutputStream());
+      out.flush();
+
+      // Match the receivers object stream handshake, even though no reply follows
+      ObjectInputStream in = new ObjectInputStream(socket.getInputStream());
+      sendAndCount(out, packet);
+    } catch (IOException e) {
+      System.out.println("Adjacency notification to " + neighbor.simulatedIPAddress
+          + " failed: " + e.getMessage());
+    }
+  }
+
+  //Stalbek
+  private void handleAdjacencyDown(SOSPFPacket packet) {
+    if (!rd.simulatedIPAddress.equals(packet.dstIP)) {
+      return;
+    }
+    boolean removed = false;
+    synchronized (this) {
+      for (Link link : ports) {
+        if (link != null
+            && link.router2.simulatedIPAddress.equals(packet.srcIP)
+            && link.router2.processIPAddress.equals(packet.srcProcessIP)
+            && link.router2.processPortNumber == packet.srcProcessPort) {
+          removed = removeLocalAdjacency(link);
+          break;
+        }
+      }
+    }
+    if (removed) {
+      System.out.println("Adjacency to " + packet.srcIP + " removed");
+      broadcastLSAUpdate(null);
+    }
   }
 
   // Check if a router is trying to attach itself
@@ -338,6 +419,10 @@ public class Router {
         case WEIGHT_UPDATE:
           handleWeightUpdate(request);
           break;
+        case LINK_DOWN:
+        case ROUTER_DOWN:
+          handleAdjacencyDown(request);
+          break;
         default:
           System.out.println("Unknown packet type " + request.sospfType + " from " + request.srcIP);
           break;
@@ -472,6 +557,9 @@ public class Router {
         && helloFromRouterA.srcIP.equals(finalHelloFromRouterA.srcIP)) {
       // Protect the shared neighbor state from simultaneous connection threads
       synchronized (this) {
+        if (!isAttachedLink(linkToRouterA)) {
+          return;
+        }
         System.out.println("received HELLO from " + finalHelloFromRouterA.srcIP + ";");
         if (linkToRouterA.router2.status != RouterStatus.TWO_WAY) {
           linkToRouterA.router2.status = RouterStatus.TWO_WAY;
@@ -520,6 +608,9 @@ public class Router {
 
       // Protect the shared neighbor state from simultaneous connection threads
       synchronized (this) {
+        if (!isAttachedLink(link)) {
+          return;
+        }
         System.out.println("received HELLO from " + routerB.simulatedIPAddress + ";");
         if (routerB.status != RouterStatus.TWO_WAY) {
           routerB.status = RouterStatus.TWO_WAY;
