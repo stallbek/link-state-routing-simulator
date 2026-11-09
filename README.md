@@ -55,6 +55,8 @@ Jeanette: Shortest Path Computation and Application Message Forwarding.
 No feedback yet.
 
 ### Implementation Decision:
+- Removed private void updateWeight(String processIP, short processPort, String simulatedIP, short weight) from Router.java. Added a synchronized boolean updateLocalLinkWeight(String neighborIP, int newWeight) in LinkStateDatabase.java. This is because we want to keep the pattern of "only LSDB methods modify the LSA", not scattered through Router.java.
+
 
 
 
@@ -68,5 +70,7 @@ No feedback yet.
   WEIGHT_UPDATE = 5;
   LINK_DOWN = 6;
   ROUTER_DOWN = 7;
+
+- If the WEIGHT_UPDATE socket failed to send, the two endpoints end up with different weights. This only happens if the neighbor is unreachable, in which case failure detection will remove the link anyway, so it's reasonable to accept.
 
 
