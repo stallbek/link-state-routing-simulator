@@ -55,6 +55,14 @@ public class LinkStateDatabase {
     return removed;
   }
 
+  // Quit withdraws all advertised adjacencies in one local LSA revision.
+  synchronized void removeAllLocalLinks() {
+    LSA localLSA = _store.get(rd.simulatedIPAddress);
+    if (localLSA.links.removeIf(link -> !rd.simulatedIPAddress.equals(link.linkID))) {
+      localLSA.lsaSeqNumber++;
+    }
+  }
+
   // Return true only if at least one unknown or newer LSA was installed
   // Stalbek
   synchronized boolean mergeLSAs(Vector<LSA> advertisements) {

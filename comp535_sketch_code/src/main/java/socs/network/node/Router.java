@@ -51,6 +51,8 @@ public class Router {
 
   // used in connect to check if start has been run or not
   private volatile boolean started = false;
+  // Protected by this router's monitor.
+  private boolean shuttingDown = false;
 
 
   public Router(Configuration config) {
@@ -96,6 +98,9 @@ public class Router {
           socketThread.start();
         
         } catch (IOException e) {
+          if (ss.isClosed()) {
+            break;
+          }
           System.out.println("Error caught inside listener loop!");
           System.out.println(e.getMessage());
         }
@@ -186,6 +191,7 @@ public class Router {
 
   //Stalbek
   private synchronized boolean isAttachedLink(Link expectedLink) {
+    if (shuttingDown) return false;
     for (Link link : ports) {
       if (link == expectedLink) {
         return true;
@@ -254,6 +260,7 @@ public class Router {
 
   // finds a free, unreserved port, claims it atomically, and returns its index or −1
   private synchronized int reservePort() {
+    if (shuttingDown) return -1;
     for (int i = 0; i < ports.length; i++) {
       if (ports[i] == null && !reservedPorts[i]) {
         reservedPorts[i] = true;
@@ -267,6 +274,7 @@ public class Router {
 
   // returns the index of the first null and unreserved port, and store the link
   private synchronized int findFreePort(Link link){
+    if (shuttingDown) return -1;
     for (int i = 0; i < ports.length; i++) {
       if (ports[i] == null && !reservedPorts[i]) {
         ports[i] = link;
@@ -277,6 +285,7 @@ public class Router {
   }
 
   private synchronized int findFreePort(){
+    if (shuttingDown) return -1;
     for (int i = 0; i < ports.length; i++) {
       if (ports[i] == null && !reservedPorts[i]) {
         return i;
@@ -298,12 +307,14 @@ public class Router {
   }
 
   // takes the index and the Link, and puts the link into that exact slot
-  private synchronized void fillReservedPort(int portIndex, Link link) {
+  private synchronized boolean fillReservedPort(int portIndex, Link link) {
+    if (shuttingDown) return false;
     if (portIndex == -1) {
       System.out.println("Cannot fill the port at index -1.");
-      return;
+      return false;
     }
     ports[portIndex] = link;
+    return true;
   }
 
   // takes the index and clears its reservation flag
@@ -383,7 +394,9 @@ public class Router {
         Link link = new Link(rd, targetRd);
         link.weight = weight;
         // store the link in the reserved port
-        fillReservedPort(reservedPortIndex, link);
+        if (!fillReservedPort(reservedPortIndex, link)) {
+          return null;
+        }
         // confirm
         System.out.println("Attached to "+ simulatedIP +" on port "+ reservedPortIndex +".");
         return link;
@@ -681,7 +694,12 @@ public class Router {
   private void broadcastLSAUpdate(String excludedNeighborIP) {
     List<RouterDescription> neighbors = findNeighbors();
     Vector<LSA> advertisements = lsd.getCopy();
+    sendLSAUpdate(neighbors, advertisements, excludedNeighborIP);
+  }
 
+  // Explicit recipients also allow quit to advertise after clearing its ports
+  private void sendLSAUpdate(List<RouterDescription> neighbors,
+                             Vector<LSA> advertisements, String excludedNeighborIP) {
     for (RouterDescription neighbor : neighbors) {
       if (neighbor.simulatedIPAddress.equals(excludedNeighborIP)) {
         continue;
@@ -696,7 +714,9 @@ public class Router {
       packet.routerID = rd.simulatedIPAddress;
       packet.lsaArray = advertisements;
 
-      try (Socket s = new Socket(neighbor.processIPAddress, neighbor.processPortNumber)) {
+      try (Socket s = new Socket()) {
+        s.connect(new InetSocketAddress(neighbor.processIPAddress, neighbor.processPortNumber), 3000);
+        s.setSoTimeout(3000);
         ObjectOutputStream out = new ObjectOutputStream(s.getOutputStream());
         out.flush();
 
@@ -763,8 +783,37 @@ public class Router {
    * disconnect with all neighbors and quit the program
    */
   private void processQuit() {
-    // maybe have to call System.exit itself since it's not in the terminal
+    List<RouterDescription> neighbors = new ArrayList<>();
+    Vector<LSA> advertisements;
+    synchronized (this) {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      for (int i = 0; i < ports.length; i++) {
+        if (ports[i] != null) {
+          neighbors.add(ports[i].router2);
+          ports[i].router2.status = null;
+          ports[i] = null;
+        }
+        reservedPorts[i] = false;
+      }
+      lsd.removeAllLocalLinks();
+      advertisements = lsd.getCopy();
+    }
 
+    try {
+      System.out.println("Broadcasting final LSAUPDATE");
+      sendLSAUpdate(neighbors, advertisements, null);
+      for (RouterDescription neighbor : neighbors) {
+        notifyAdjacencyDown(neighbor, ROUTER_DOWN);
+      }
+    } finally {
+      try {
+        ss.close();
+      } catch (IOException e) {
+        System.out.println("Could not close listener: " + e.getMessage());
+      }
+      System.out.println("Router shutting down.");
+    }
   }
 
 
@@ -1074,7 +1123,8 @@ public class Router {
               }
             } else if (command.startsWith("quit")) {
               processQuit();
-              break; // Note: Temporary. Since quit should be the only command that exits the console.
+              System.exit(0);
+              break;
             } else if ( command.equals("attach") || command.startsWith("attach ")) {
               String[] cmdLine = command.split(" ");
               // deal with missing arguments here
