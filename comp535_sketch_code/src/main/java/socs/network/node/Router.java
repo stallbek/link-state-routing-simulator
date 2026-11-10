@@ -404,7 +404,7 @@ public class Router {
    * NOTE: this command should not trigger link database synchronization
    */
   private Link processAttach(String processIP, short processPort,
-                             String simulatedIP, short weight) {
+                             String simulatedIP, short weight, boolean autoAccept) {
 
     // attach client side
     if (isSelf(simulatedIP)) {
@@ -430,7 +430,8 @@ public class Router {
       ObjectInputStream ois = new ObjectInputStream(s.getInputStream());
 
       SOSPFPacket request = new SOSPFPacket();
-      request.sospfType = ATTACH_REQUEST; 
+      request.sospfType = ATTACH_REQUEST;
+      request.autoAccept = autoAccept; 
       request.srcProcessPort = rd.processPortNumber;
       request.srcProcessIP = rd.processIPAddress;
       request.srcIP = rd.simulatedIPAddress;
@@ -556,24 +557,31 @@ public class Router {
       System.out.println("Rejected attach from " + request.srcIP + ": no free port.");
     } else {
       String ans = "";
-      // prompt lock
-      synchronized(promptLock){
-        awaitingAttachAnswer = true;
-        
-        System.out.println("received HELLO from " + request.srcIP + ";");
-        System.out.println("Do you accept this request? (Y/N)");
-
-        // take an ans from the queue. The handler waits here
-        try {
-          System.out.print("$ ");
-          ans = attachAnswers.take();
+      
+      // if autoAccept
+      if (request.autoAccept) {
+        ans = "Y";
+      } else {
+        // prompt lock
+        synchronized(promptLock){
+          awaitingAttachAnswer = true;
           
-        } catch (InterruptedException e) {
-          ans = "N"; // if waiting is interrupted, this is safe
-        } finally {
-          awaitingAttachAnswer = false;
+          System.out.println("received HELLO from " + request.srcIP + ";");
+          System.out.println("Do you accept this request? (Y/N)");
+
+          // take an ans from the queue. The handler waits here
+          try {
+            System.out.print("$ ");
+            ans = attachAnswers.take();
+            
+          } catch (InterruptedException e) {
+            ans = "N"; // if waiting is interrupted, this is safe
+          } finally {
+            awaitingAttachAnswer = false;
+          }
         }
       }
+      
       // act on the ans
       if (ans.trim().equalsIgnoreCase("Y")) {
 
@@ -825,7 +833,7 @@ public class Router {
       System.out.println("Must run start first before connect.");
       return;
     }
-    Link connectLink = processAttach(processIP, processPort, simulatedIP, weight);
+    Link connectLink = processAttach(processIP, processPort, simulatedIP, weight, true);
     if (connectLink == null) {
       return;
     }
@@ -1214,7 +1222,7 @@ public class Router {
               // deal with missing arguments here
               if (cmdLine.length >= 5) {
                 processAttach(cmdLine[1], Short.parseShort(cmdLine[2]),
-                      cmdLine[3], Short.parseShort(cmdLine[4]));
+                      cmdLine[3], Short.parseShort(cmdLine[4]), false);
               } else {
                 System.out.println("Usage: attach [Process IP] [Process Port] [IP Address] [Link Weight]");
               }

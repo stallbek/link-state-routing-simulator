@@ -18,6 +18,9 @@ public class SOSPFPacket implements Serializable {
   public static final short HEARTBEAT = 8;
   public static final short HEARTBEAT_ACK = 9;
 
+  // set by connect so receiver skips the Y/N prompt
+  public boolean autoAccept;
+
   //for inter-process communication
   // Sender's real socket address
   // receiver needs these to fill in the process of the new RouterDescription when it creates a Link for an incoming attach
