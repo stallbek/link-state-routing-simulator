@@ -599,7 +599,11 @@ public class Router {
           System.out.println("Rejected attach from " + request.srcIP + ": no free port.");
         } else {
           accepted = true;
-          System.out.println("Accepted attach from " + request.srcIP + " on port " + portNum);
+          if (request.autoAccept) {
+            System.out.println("Accepted connect from " + request.srcIP + " on port " + portNum);
+          } else {
+            System.out.println("Accepted attach from " + request.srcIP + " on port " + portNum);
+          }
         }
       } else { // anything else counts as rejection
         System.out.println("You rejected the attach request;");
