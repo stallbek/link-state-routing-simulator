@@ -139,7 +139,7 @@ public class LinkStateDatabase {
   /**
    * return the shortest path from this router to the destination with the given IP address
    * <p/>
-   * This method should use Dijkstra's algorithm with link weights (not hop count) to find the shortest path.
+   * Uses Dijkstra's algorithm to find the path with the lowest total link weight.
    * The weights are stored in the weight field of LinkDescription objects in the LSA entries.
    * <p/>
    * @param destinationIP the simulated IP address of the destination router
@@ -147,7 +147,6 @@ public class LinkStateDatabase {
    *          or an empty list if no path exists. A one-element list if the destination is this router.
    */
   synchronized List<String> getShortestPath(String destinationIP) {
-    // PA2
     List<String> outputPath = new ArrayList<String>();
     // distance so far (best known total weight from the source to each router)
     HashMap<String, Integer> distanceSoFar = new HashMap<>();

@@ -2,7 +2,7 @@
 
 A Java simulator for exploring how routers discover neighbors, exchange topology updates, and compute routes. Each router runs as its own process on localhost, so you can change a link and watch the network converge from separate terminals.
 
-McGill University · COMP 535 Computer Networks · Jeanette Hu and Stalbek Ulanbek uulu
+Built by Jeanette Hu and Stalbek Ulanbek uulu.
 
 ## What to look for
 
@@ -18,18 +18,18 @@ McGill University · COMP 535 Computer Networks · Jeanette Hu and Stalbek Ulanb
 With a JDK and Maven installed, run these commands from the repository root:
 
 ```sh
-cd comp535_sketch_code
+cd router
 mvn package assembly:single
 ```
 
 ## Demo: Watch a route change
 
-From `comp535_sketch_code`, open three terminals. Run one command in each:
+From `router`, open three terminals. Run one command in each:
 
 ```sh
-java -jar target/COMP535-1.0-SNAPSHOT-jar-with-dependencies.jar conf/router1.conf
-java -jar target/COMP535-1.0-SNAPSHOT-jar-with-dependencies.jar conf/router2.conf
-java -jar target/COMP535-1.0-SNAPSHOT-jar-with-dependencies.jar conf/router3.conf
+java -jar target/link-state-router-1.0-SNAPSHOT-jar-with-dependencies.jar conf/router1.conf
+java -jar target/link-state-router-1.0-SNAPSHOT-jar-with-dependencies.jar conf/router2.conf
+java -jar target/link-state-router-1.0-SNAPSHOT-jar-with-dependencies.jar conf/router3.conf
 ```
 
 Run `start` at each router prompt. Then establish this topology:
@@ -52,8 +52,8 @@ The first lookup takes the path through R2 with total cost **5**. R3 receives th
 
 ## Implementation
 
-- [Router](comp535_sketch_code/src/main/java/socs/network/node/Router.java) handles the command interface, adjacency state, socket messages, and forwarding.
-- [LinkStateDatabase](comp535_sketch_code/src/main/java/socs/network/node/LinkStateDatabase.java) tracks advertisements and computes paths. Route lookup holds the database lock across path selection and weight lookup so both use the same topology.
-- [HeartbeatMonitor](comp535_sketch_code/src/main/java/socs/network/node/HeartbeatMonitor.java) schedules probes independently. Graceful notices and heartbeat failures share the same link cleanup path.
+- [Router](router/src/main/java/socs/network/node/Router.java) handles the command interface, adjacency state, socket messages, and forwarding.
+- [LinkStateDatabase](router/src/main/java/socs/network/node/LinkStateDatabase.java) tracks advertisements and computes paths. Route lookup holds the database lock across path selection and weight lookup so both use the same topology.
+- [HeartbeatMonitor](router/src/main/java/socs/network/node/HeartbeatMonitor.java) schedules probes independently. Graceful notices and heartbeat failures share the same link cleanup path.
 
 Stalbek implemented the HELLO/start flow, link-state update propagation, protocol statistics, and disconnect/quit lifecycle. Jeanette implemented shortest-path computation, application message forwarding, and the connect/update commands. The sample configurations keep transport traffic on loopback and assign separate simulated IPs to the routers.

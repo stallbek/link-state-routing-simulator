@@ -122,7 +122,6 @@ public class Router {
    * @param destinationIP the ip adderss of the destination simulated router
    */
   private void processDetect(String destinationIP) {
-    // PA2
     // hold the LSDB lock for the whole thing so the LSDB can't change between computing the path and looking up its weights
     synchronized(lsd) {
       List<String> shortestPath = lsd.getShortestPath(destinationIP);
@@ -506,7 +505,7 @@ public class Router {
         case LSAUPDATE:
           handleLSAUpdate(request);
           break;
-        case APPLICATION_MESSAGE: // PA2 JH
+        case APPLICATION_MESSAGE:
           handleApplicationMessage(request);
           break;
         case ATTACH_REQUEST:
