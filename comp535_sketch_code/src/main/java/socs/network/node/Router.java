@@ -89,17 +89,11 @@ public class Router {
       }
     }
     printBanner();
-    // background accept loop goes here
-    // 1. a background thread
+    // Keep accepting connections while each request runs on its own handler thread.
     Thread listenerThread = new Thread(() -> {
-      // 2. loop forever: (needs a try/catch inside the loop: if connection fails, print err and keep accepting others)
-      // call accept() on server socket, blocks until someone connects, returns a Socket for that connection
-      // go back to accept()
       while (true) {
         try {
           Socket clientSocket = ss.accept();
-          // handler thread for this socket (requestHandler)
-          // print socket info like "connection received from..."
           Thread socketThread = new Thread(() -> {
             requestHandler(clientSocket);
           });
@@ -436,7 +430,7 @@ public class Router {
       request.srcProcessIP = rd.processIPAddress;
       request.srcIP = rd.simulatedIPAddress;
       request.routerID = rd.simulatedIPAddress;
-      request.neighborID = rd.simulatedIPAddress; // Note: come back to this when dealing with neighbour?
+      request.neighborID = rd.simulatedIPAddress;
       request.dstIP = simulatedIP;
       request.weight = weight;
 
@@ -504,7 +498,6 @@ public class Router {
       ObjectOutputStream oos = new ObjectOutputStream(sTemp.getOutputStream());
       oos.flush();
       ObjectInputStream ois = new ObjectInputStream(sTemp.getInputStream());
-      // SOSPFPacket request = (SOSPFPacket) ois.readObject();
       SOSPFPacket request = receiveAndCount(ois);
       switch (request.sospfType) {
         case HELLO:
@@ -625,7 +618,7 @@ public class Router {
    * Reply to the first HELLO, then wait for the final HELLO on the same socket.
    * The caller handles exceptions and closes the connection.
    */
-  //Overall server side handler for Start command
+  // Responder side of the three-message HELLO exchange.
   //Stalbek
   private void requestStartServer(SOSPFPacket helloFromRouterA, ObjectOutputStream out, ObjectInputStream in)
           throws IOException, ClassNotFoundException {
@@ -633,8 +626,7 @@ public class Router {
     RouterDescription routerB = this.rd; //Server
     Link linkToRouterA = null;
 
-    // Multiple connection threads share this router, so check ports and change
-    // the neighbor's state one thread at a time. Do socket I/O outside this block.
+    // Serialize adjacency changes, and release the lock before blocking socket I/O.
     synchronized (this) {
       for (Link link : this.ports) {
         if (link != null && link.router2.simulatedIPAddress.equals(helloFromRouterA.srcIP)) {
@@ -832,7 +824,6 @@ public class Router {
   private void processConnect(String processIP, short processPort,
                               String simulatedIP, short weight) {
 
-    // if start is not ran
     if (!started) {
       System.out.println("Must run start first before connect.");
       return;
@@ -1195,7 +1186,7 @@ public class Router {
         if (awaitingAttachAnswer) {
           attachAnswers.offer(command);
           
-        } else { // otw handle it as a command
+        } else {
           try {
             if (command.equals("detect") || command.startsWith("detect ")) {
               // detect [destination IP]
@@ -1271,8 +1262,6 @@ public class Router {
             System.out.println("Invalid command: " + e.getMessage());
           }
         }
-        // System.out.print(">> ");
-        // command = br.readLine();
       }
       isReader.close();
       br.close();
